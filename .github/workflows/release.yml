@@ -149,16 +149,19 @@ jobs:
 
   publish-release:
     name: Опублікувати GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-desktop-go, build-electron-linux, build-electron-windows, build-android, build-ios-ipad]
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.test-web.result == 'success'
+    needs: [test-web, build-desktop-go, build-electron-linux, build-electron-windows, build-android, build-ios-ipad]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: all-artifacts
           merge-multiple: true
+      - name: Перевірити зібрані артефакти
+        run: ls -lh all-artifacts/
       - name: Опублікувати артефакти у реліз
         uses: softprops/action-gh-release@v2
         with:
+          name: "Видиво ${{ github.ref_name }} — Український відеоплеєр (Android, Windows, Linux, iPhone 11 & iPad)"
           generate_release_notes: true
           files: all-artifacts/*

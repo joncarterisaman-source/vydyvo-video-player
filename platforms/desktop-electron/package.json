@@ -32,6 +32,7 @@
       "web/media/**/*"
     ],
     "linux": {
+      "artifactName": "Vydyvo-${version}-linux-${arch}.${ext}",
       "target": [
         {
           "target": "AppImage",
@@ -60,6 +61,7 @@
       }
     },
     "win": {
+      "artifactName": "Vydyvo-Setup-${version}-win-${arch}.${ext}",
       "target": [
         {
           "target": "nsis",
