@@ -2,8 +2,9 @@
   "name": "vydyvo-desktop",
   "version": "1.0.0",
   "description": "Видиво — український десктопний відеоплеєр (Linux та Windows)",
+  "homepage": "https://github.com/joncarterisaman-source/vydyvo-video-player",
   "main": "main.js",
-  "author": "Видиво",
+  "author": "Vydyvo Team <support@vydyvo.ua>",
   "license": "MIT",
   "scripts": {
     "sync": "node ../../scripts/sync-web-assets.mjs web",

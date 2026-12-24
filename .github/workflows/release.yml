@@ -114,7 +114,7 @@ jobs:
   build-ios-ipad:
     name: iOS & iPadOS (iPhone 11+, unsigned .ipa)
     needs: test-web
-    runs-on: macos-15
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
