@@ -1,0 +1,439 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+import {
+  clamp,
+  formatSpeedUk,
+  formatTime,
+  formatTimeRangeLabel,
+  parseTimecode,
+} from '../src/utils/time.js';
+import {
+  convertSrtToVtt,
+  normalizeVtt,
+  parseSubtitleFileContent,
+  sanitizeCueText,
+  stripBom,
+} from '../src/utils/subtitles.js';
+import { deriveTitleFromUrl, validateVideoUrl } from '../src/utils/url-validator.js';
+import { createStorage } from '../src/utils/storage.js';
+import {
+  BUILTIN_VIDEOS,
+  DEFAULT_SETTINGS,
+  STORAGE_KEYS,
+  createStore,
+  getActiveChapterIndex,
+} from '../src/state/store.js';
+import { classifyShortcutEvent, resolvePlayableSource } from '../src/player/controller.js';
+
+// === time.js ===
+test('time.js: clamp, formatTime та крайові значення (NaN, Infinity, -Infinity)', () => {
+  assert.equal(clamp(5, 0, 10), 5);
+  assert.equal(clamp(-3, 0, 10), 0);
+  assert.equal(clamp(42, 0, 10), 10);
+  assert.equal(clamp(Number.NaN, 2, 10), 2);
+  assert.equal(clamp(Number.POSITIVE_INFINITY, 2, 10), 2);
+  assert.equal(clamp(Number.NEGATIVE_INFINITY, 2, 10), 2);
+
+  assert.equal(formatTime(0), '00:00');
+  assert.equal(formatTime(18.9), '00:18');
+  assert.equal(formatTime(75), '01:15');
+  assert.equal(formatTime(3661), '1:01:01');
+  assert.equal(formatTime(-5), '00:00');
+  assert.equal(formatTime(Number.POSITIVE_INFINITY), '00:00');
+  assert.equal(formatTime(Number.NEGATIVE_INFINITY, { allowPlaceholder: true }), '--:--');
+  assert.equal(formatTime(Number.NaN, { allowPlaceholder: true }), '--:--');
+});
+
+test('time.js: formatSpeedUk та parseTimecode', () => {
+  assert.equal(formatSpeedUk(1), '1×');
+  assert.equal(formatSpeedUk(1.5), '1,5×');
+  assert.equal(formatSpeedUk(0.25), '0,25×');
+  assert.equal(formatSpeedUk(2), '2×');
+  assert.equal(formatSpeedUk(Number.POSITIVE_INFINITY), '1×');
+
+  assert.equal(parseTimecode('00:00:05,500'), 5.5);
+  assert.equal(parseTimecode('01:02:03.250'), 3723.25);
+  assert.equal(parseTimecode('04:30'), 270);
+  assert.equal(parseTimecode('12.5'), 12.5);
+  assert.equal(parseTimecode('00:99:00'), null);
+  assert.equal(parseTimecode('invalid'), null);
+  assert.equal(formatTimeRangeLabel(12, 18), '00:12 з 00:18');
+});
+
+// === subtitles.js ===
+test('subtitles.js: конвертація SRT → WebVTT, перевірка end > start та екранування -->', () => {
+  assert.equal(stripBom('\uFEFFПривіт'), 'Привіт');
+
+  const rawSrt = [
+    '\uFEFF1',
+    '00:00:01,200 --> 00:00:04,800 X1:0',
+    'Перший рядок',
+    'Стрілка --> всередині тексту',
+    '',
+    '2',
+    '00:00:09,000 --> 00:00:05,000',
+    'Перевернутий таймкод має бути відкинутий',
+    '',
+    '3',
+    '00:00:05,050 --> 00:00:09,5',
+    'Слава Україні!',
+  ].join('\r\n');
+
+  const vtt = convertSrtToVtt(rawSrt);
+  assert.ok(vtt.startsWith('WEBVTT\n\n'));
+  assert.ok(vtt.includes('00:00:01.200 --> 00:00:04.800\nПерший рядок\nСтрілка --&gt; всередині тексту'));
+  assert.ok(!vtt.includes('Перевернутий таймкод'), 'Репліки з end <= start мають ігноруватися');
+  assert.ok(vtt.includes('00:00:05.050 --> 00:00:09.500\nСлава Україні!'));
+
+  // Реальний media/sample-subtitles.srt
+  const samplePath = resolve(process.cwd(), 'media/sample-subtitles.srt');
+  const sampleText = readFileSync(samplePath, 'utf8');
+  const parsed = parseSubtitleFileContent(sampleText, 'sample-subtitles.srt');
+  assert.equal(parsed.format, 'srt');
+  assert.ok(parsed.vttContent.startsWith('WEBVTT\n\n'));
+  assert.ok(parsed.vttContent.includes('Український відеоплеєр «Видиво»'));
+
+  assert.throws(() => convertSrtToVtt('Просто текст без таймкодів'));
+  assert.throws(() => convertSrtToVtt('1\n00:00:05,000 --> 00:00:05,000\nНульова тривалість'));
+});
+
+test('subtitles.js: normalizeVtt (NOTE-блоки, невалідний час) та sanitizeCueText (збереження x < 5 і y > 10)', () => {
+  // WebVTT з коментарем NOTE, що містить фальшивий таймкод, але без реальних реплік
+  const onlyNoteVtt = 'WEBVTT\n\nNOTE 00:00:01.000 --> 00:00:02.000\nКоментар\n';
+  assert.throws(() => normalizeVtt(onlyNoteVtt));
+
+  // Невалідний час 99:99:99.999
+  const badTimeVtt = 'WEBVTT\n\n99:99:99.999 --> 99:99:99.999\nНевалідний час\n';
+  assert.throws(() => normalizeVtt(badTimeVtt));
+
+  // Валідний WebVTT з 3-значними годинами, без пробілів навколо --> та із заголовком WEBVTT -
+  const validCompactVtt = '\uFEFFWEBVTT - Київ\r\n\r\n100:00:01.000-->100:00:04.500\r\nПрацює!\r\n';
+  const autoParsed = parseSubtitleFileContent(validCompactVtt, 'unknown.txt');
+  assert.equal(autoParsed.format, 'vtt');
+  assert.ok(autoParsed.vttContent.includes('100:00:01.000-->100:00:04.500'));
+
+  // XSS + збереження математичних порівнянь x < 5 і y > 10 (M-8)
+  const dirty =
+    '<v Оповідач><c.yellow>{\\an8}Привіт</c> &amp; <i>добрий</i> день!<00:01.500>\n' +
+    'Формула: x < 5 і y > 10\n' +
+    '<script>alert(1)</script><img src=x onerror=alert(2)>Текст &lt;3&gt; --&gt; кінець';
+  const clean = sanitizeCueText(dirty);
+  assert.equal(
+    clean,
+    'Привіт & добрий день!\nФормула: x < 5 і y > 10\nalert(1)Текст <3> --> кінець',
+  );
+  assert.ok(!clean.includes('<script'));
+  assert.ok(!clean.includes('<img'));
+  assert.ok(!clean.includes('<v'));
+});
+
+// === url-validator.js ===
+test('url-validator.js: валідація http/https, обфусковані схеми, відносні URL і битий percent-encoding', () => {
+  assert.equal(validateVideoUrl('https://example.com/videos/karpaty.mp4').valid, true);
+  assert.equal(validateVideoUrl('http://localhost:8080/test.webm').valid, true);
+
+  assert.equal(validateVideoUrl('').errorCode, 'empty');
+  assert.equal(validateVideoUrl('   ').errorCode, 'empty');
+  assert.equal(validateVideoUrl('/media/local.mp4').errorCode, 'invalid');
+  assert.equal(validateVideoUrl('http://').errorCode, 'invalid');
+  assert.equal(validateVideoUrl('not-a-url').errorCode, 'invalid');
+
+  for (const unsafe of [
+    'javascript:alert(1)',
+    '  JaVaScRiPt:alert(1)',
+    'ja\tva\nscript:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'vbscript:msgbox(1)',
+    'file:///etc/passwd',
+    'blob:https://example.com/123',
+  ]) {
+    const res = validateVideoUrl(unsafe);
+    assert.equal(res.valid, false, `Має блокувати ${unsafe}`);
+    assert.equal(res.errorCode, 'unsafe_protocol');
+  }
+
+  assert.equal(deriveTitleFromUrl('https://example.com/media/Kyiv_Evening-2026.mp4'), 'Kyiv Evening 2026');
+  // Битий percent-encoding не має падати
+  assert.equal(deriveTitleFromUrl('https://example.com/media/%E0%A4%A.mp4'), 'Відео за посиланням');
+});
+
+// === storage.js ===
+test('storage.js: безпечна робота при винятках localStorage і некоректному JSON', () => {
+  const brokenBackend = {
+    getItem() {
+      throw new Error('SecurityError');
+    },
+    setItem() {
+      throw new Error('QuotaExceededError');
+    },
+    removeItem() {
+      throw new Error('SecurityError');
+    },
+  };
+
+  const storage = createStorage(brokenBackend);
+  assert.equal(storage.setItem('k1', 'v1'), false);
+  assert.equal(storage.getItem('k1'), 'v1');
+  storage.removeItem('k1');
+  assert.equal(storage.getItem('k1'), null);
+
+  const memMap = new Map([['bad-json', '{broken']]);
+  const workingStorage = createStorage({
+    getItem: (k) => (memMap.has(k) ? memMap.get(k) : null),
+    setItem: (k, v) => memMap.set(k, v),
+    removeItem: (k) => memMap.delete(k),
+  });
+  assert.deepEqual(workingStorage.getJson('bad-json', { ok: true }), { ok: true });
+  workingStorage.setJson('good', { a: 1 });
+  assert.deepEqual(workingStorage.getJson('good', null), { a: 1 });
+});
+
+// === store.js ===
+test('store.js: стійкість до пошкоджених даних у localStorage (B-5, M-2)', () => {
+  const corruptedMap = new Map([
+    [
+      STORAGE_KEYS.SETTINGS,
+      JSON.stringify({
+        volume: 'corrupted',
+        muted: 'yes',
+        playbackRate: 99,
+        subtitleSize: 'giant',
+        subtitleBg: '999',
+      }),
+    ],
+    [
+      STORAGE_KEYS.BOOKMARKS,
+      JSON.stringify({
+        'builtin-carpathians': [
+          null,
+          'garbage',
+          { id: 'bad-time', time: 'NaN', note: 'x' },
+          { id: 'neg-time', time: -10, note: 'y' },
+          { id: 'valid-1', time: 5.9, note: '  Світанок  ' },
+        ],
+        __proto__: [{ id: 'polluted', time: 1, note: 'bad' }],
+      }),
+    ],
+  ]);
+
+  const storage = createStorage({
+    getItem: (k) => (corruptedMap.has(k) ? corruptedMap.get(k) : null),
+    setItem: (k, v) => corruptedMap.set(k, v),
+    removeItem: (k) => corruptedMap.delete(k),
+  });
+
+  const store = createStore({ storage });
+  const { settings } = store.getState();
+
+  assert.equal(settings.volume, DEFAULT_SETTINGS.volume, 'Пошкоджений volume має відновлюватись до 0.85, а не 0');
+  assert.equal(settings.muted, false);
+  assert.equal(settings.playbackRate, 1);
+  assert.equal(settings.subtitleSize, 'medium');
+  assert.equal(settings.subtitleBg, '85');
+
+  const bookmarks = store.getBookmarks('builtin-carpathians');
+  assert.equal(bookmarks.length, 1);
+  assert.deepEqual(bookmarks[0], { id: 'valid-1', time: 5, note: 'Світанок' });
+  assert.deepEqual(store.getBookmarks('__proto__'), []);
+});
+
+test('store.js: плейлист, defense-in-depth addUrlVideo, Undo dedup, очищення pending ObjectURL і A–B межі (B-3, B-7, M-10)', () => {
+  const memMap = new Map();
+  const mockStorage = createStorage({
+    getItem: (k) => (memMap.has(k) ? memMap.get(k) : null),
+    setItem: (k, v) => memMap.set(k, v),
+    removeItem: (k) => memMap.delete(k),
+  });
+  const revokedUrls = [];
+  const store = createStore({
+    storage: mockStorage,
+    revokeObjectURL: (url) => revokedUrls.push(url),
+  });
+
+  // 1. Вбудовані відео та активні українські субтитри
+  assert.equal(store.getState().playlist.length, BUILTIN_VIDEOS.length);
+  const first = store.getCurrentVideo();
+  assert.equal(first.activeSubtitleId, 'sub-carpathians-uk');
+  assert.equal(getActiveChapterIndex(first, 6.2), 1);
+  assert.equal(store.removeVideo(first.id), null);
+
+  // 2. Defense-in-depth у addUrlVideo (M-10)
+  assert.equal(store.addUrlVideo({ url: 'javascript:alert(1)', title: 'XSS' }), null);
+  const urlItem = store.addUrlVideo({ url: 'https://example.com/film.mp4', title: 'Фільм' });
+  assert.ok(urlItem);
+  store.finalizeRemovedVideo(store.removeVideo(urlItem.id).removed);
+
+  // 3. Локальне відео + субтитри + закладка + Undo dedup + очищення закладок при finalize (M-10)
+  const [localVideo] = store.addLocalVideos([
+    { title: 'Мій ролик', src: 'blob:http://localhost/video-1', isObjectUrl: true },
+  ]);
+  localVideo.poster = 'blob:http://localhost/poster-1';
+  store.addSubtitleTrack(localVideo.id, {
+    label: 'Мої субтитри',
+    src: 'blob:http://localhost/sub-1',
+    isObjectUrl: true,
+  });
+  const bmLocal = store.addBookmark(localVideo.id, 3, 'Тест');
+  assert.equal(bmLocal.status, 'added');
+
+  const removedSnap = store.removeVideo(localVideo.id);
+  assert.equal(revokedUrls.length, 0);
+
+  // Відновлення (Undo) + повторний виклик не створює дублікат (M-10)
+  assert.equal(store.restoreVideo(removedSnap), true);
+  assert.equal(store.restoreVideo(removedSnap), false);
+
+  // Видалення та фіналізація звільняє відео, постер, субтитри та закладки
+  const removedAgain = store.removeVideo(localVideo.id);
+  store.finalizeRemovedVideo(removedAgain.removed);
+  assert.deepEqual(revokedUrls, [
+    'blob:http://localhost/video-1',
+    'blob:http://localhost/poster-1',
+    'blob:http://localhost/sub-1',
+  ]);
+  assert.deepEqual(store.getBookmarks(localVideo.id), []);
+
+  // 4. B-3: cleanupAllObjectUrls звільняє також відео у вікні Undo (pendingRemovalVideos)
+  const [pendingVideo] = store.addLocalVideos([
+    { title: 'У вікні Undo', src: 'blob:http://localhost/pending-video', isObjectUrl: true },
+  ]);
+  store.removeVideo(pendingVideo.id);
+  store.cleanupAllObjectUrls();
+  assert.ok(revokedUrls.includes('blob:http://localhost/pending-video'));
+
+  // 5. Закладки: дедуплікація та повторний restoreBookmark (M-10)
+  const bm1 = store.addBookmark(first.id, 12.7, '');
+  assert.equal(store.addBookmark(first.id, 12.1, '').status, 'duplicate');
+  const removedBm = store.removeBookmark(first.id, bm1.bookmark.id);
+  assert.equal(store.restoreBookmark(first.id, removedBm), true);
+  assert.equal(store.restoreBookmark(first.id, removedBm), false);
+
+  // 6. B-7: A–B цикл обмежений maxDuration, ігнорує NaN, скидається при зміні відео
+  store.selectVideo(first.id);
+  store.setPointA(17.9, 18);
+  store.setPointB(17.95, 18);
+  assert.deepEqual(store.getState().abLoop, { a: 17.5, b: 18 });
+
+  store.setPointA(Number.NaN, 18);
+  assert.deepEqual(store.getState().abLoop, { a: 17.5, b: 18 });
+
+  store.selectNext();
+  assert.deepEqual(store.getState().abLoop, { a: null, b: null });
+
+  // 7. Тема
+  store.setTheme('dark');
+  assert.equal(mockStorage.getItem(STORAGE_KEYS.THEME), 'dark');
+  store.setTheme('system');
+  assert.equal(mockStorage.getItem(STORAGE_KEYS.THEME), null);
+});
+
+// === controller.js: маршрутизація гарячих клавіш (B-2, L-3, L-8) ===
+test('controller.js: classifyShortcutEvent на <input type="range">, текстових полях і фолбек-поповері', () => {
+  // На <input type="range"> хоткеї плеєра працюють, а стрілки/Home/End лишаються слайдеру
+  assert.equal(
+    classifyShortcutEvent({ code: 'Space', key: ' ' }, { targetTag: 'INPUT', targetInputType: 'range' }),
+    'handle',
+  );
+  assert.equal(
+    classifyShortcutEvent({ code: 'KeyF', key: 'а' }, { targetTag: 'INPUT', targetInputType: 'range' }),
+    'handle',
+  );
+  assert.equal(
+    classifyShortcutEvent({ code: 'ArrowRight', key: 'ArrowRight' }, { targetTag: 'INPUT', targetInputType: 'range' }),
+    'ignore',
+  );
+  assert.equal(
+    classifyShortcutEvent({ code: 'Home', key: 'Home' }, { targetTag: 'INPUT', targetInputType: 'range' }),
+    'ignore',
+  );
+
+  // Текстові інпути, textarea, select, contenteditable блокують усе
+  assert.equal(
+    classifyShortcutEvent({ code: 'KeyK', key: 'k' }, { targetTag: 'INPUT', targetInputType: 'text' }),
+    'ignore',
+  );
+  assert.equal(
+    classifyShortcutEvent({ code: 'Space', key: ' ' }, { targetTag: 'DIV', targetIsContentEditable: true }),
+    'ignore',
+  );
+
+  // Чекбокс залишає Space нативному перемикачу, але пропускає F
+  assert.equal(
+    classifyShortcutEvent({ code: 'Space', key: ' ' }, { targetTag: 'INPUT', targetInputType: 'checkbox' }),
+    'ignore',
+  );
+  assert.equal(
+    classifyShortcutEvent({ code: 'KeyF', key: 'f' }, { targetTag: 'INPUT', targetInputType: 'checkbox' }),
+    'handle',
+  );
+
+  // Фолбек-поповер: Escape закриває поповер навіть коли фокус на <input type="radio">
+  assert.equal(
+    classifyShortcutEvent(
+      { code: 'Escape', key: 'Escape' },
+      {
+        targetTag: 'INPUT',
+        targetInputType: 'radio',
+        isSettingsPopoverOpen: true,
+        supportsNativePopover: false,
+      },
+    ),
+    'close-popover-fallback',
+  );
+
+  // Відкритий #shortcuts-dialog закривається по '?' (і EN, і UA)
+  assert.equal(
+    classifyShortcutEvent(
+      { code: 'Digit7', key: '?', shiftKey: true },
+      { hasOpenDialog: true, isShortcutsDialogOpen: true },
+    ),
+    'close-shortcuts',
+  );
+  // Shift+7 на англійській розкладці ('&') НЕ закриває довідку (L-8)
+  assert.equal(
+    classifyShortcutEvent(
+      { code: 'Digit7', key: '&', shiftKey: true },
+      { hasOpenDialog: true, isShortcutsDialogOpen: true },
+    ),
+    'ignore',
+  );
+});
+
+test('controller.js + store.js: резервні WebM-потоки (fallbackSrc) і вибір кодека resolvePlayableSource', () => {
+  // Усі 3 вбудовані відео мають .webm резерв
+  for (const video of BUILTIN_VIDEOS) {
+    assert.ok(video.src.endsWith('.mp4'), `${video.id} має основне .mp4 джерело`);
+    assert.ok(video.fallbackSrc && video.fallbackSrc.endsWith('.webm'), `${video.id} має резервне .webm джерело`);
+  }
+
+  const sample = BUILTIN_VIDEOS[0];
+
+  // Браузер із підтримкою H.264 (iPhone 11, iPad, Android, Chrome, Safari, Edge) обирає MP4
+  assert.equal(
+    resolvePlayableSource(sample, () => 'probably'),
+    'media/carpathians-dawn.mp4',
+  );
+  assert.equal(
+    resolvePlayableSource(sample, () => 'maybe'),
+    'media/carpathians-dawn.mp4',
+  );
+
+  // Збірка без H.264 (наприклад, відкритий Electron) автоматично перемикається на WebM
+  assert.equal(
+    resolvePlayableSource(sample, () => ''),
+    'media/carpathians-dawn.webm',
+  );
+
+  // Відео без fallbackSrc завжди повертає video.src
+  assert.equal(
+    resolvePlayableSource({ src: 'blob:http://localhost/local.mp4' }, () => ''),
+    'blob:http://localhost/local.mp4',
+  );
+
+  // Порожнє/некоректне відео повертає порожній рядок без винятків
+  assert.equal(resolvePlayableSource(null, () => ''), '');
+  assert.equal(resolvePlayableSource({}, () => ''), '');
+});

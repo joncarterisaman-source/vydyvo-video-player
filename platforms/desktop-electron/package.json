@@ -1,0 +1,96 @@
+{
+  "name": "vydyvo-desktop",
+  "version": "1.0.0",
+  "description": "Видиво — український десктопний відеоплеєр (Linux та Windows)",
+  "main": "main.js",
+  "author": "Видиво",
+  "license": "MIT",
+  "scripts": {
+    "sync": "node ../../scripts/sync-web-assets.mjs web",
+    "start": "npm run sync && electron .",
+    "build:linux": "npm run sync && electron-builder --linux",
+    "build:win": "npm run sync && electron-builder --win",
+    "build:all": "npm run sync && electron-builder --linux --win"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "ua.vydyvo.desktop",
+    "productName": "Видиво",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "web/**/*"
+    ],
+    "asar": true,
+    "asarUnpack": [
+      "web/media/**/*"
+    ],
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": ["x64", "arm64"]
+        },
+        {
+          "target": "deb",
+          "arch": ["x64", "arm64"]
+        }
+      ],
+      "icon": "../../icons/icon-512.png",
+      "category": "AudioVideo",
+      "maintainer": "Видиво <support@vydyvo.ua>",
+      "mimeTypes": [
+        "video/mp4",
+        "video/webm",
+        "video/ogg",
+        "video/x-matroska",
+        "video/quicktime"
+      ],
+      "desktop": {
+        "Name": "Видиво",
+        "GenericName": "Відеоплеєр",
+        "Comment": "Український відеоплеєр із субтитрами, розділами та закладками",
+        "StartupWMClass": "vydyvo"
+      }
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64", "arm64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "../../icons/vydyvo.ico",
+      "fileAssociations": [
+        {
+          "ext": ["mp4", "webm", "ogg", "ogv", "mkv", "mov", "m4v"],
+          "name": "Відеофайл",
+          "description": "Відкрити у відеоплеєрі «Видиво»"
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Видиво",
+      "installerLanguages": ["uk_UA", "en_US"],
+      "language": "1058"
+    },
+    "portable": {
+      "artifactName": "Vydyvo-Portable-${version}-${arch}.exe"
+    }
+  }
+}

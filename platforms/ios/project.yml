@@ -1,0 +1,48 @@
+name: Vydyvo
+options:
+  bundleIdPrefix: ua.vydyvo
+  deploymentTarget:
+    iOS: "15.0"
+  xcodeVersion: "15.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    DEVELOPMENT_LANGUAGE: uk
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+targets:
+  Vydyvo:
+    type: application
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: Vydyvo
+        excludes:
+          - www
+          - www/**
+      - path: Vydyvo/www
+        type: folder
+        optional: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ua.vydyvo.ios
+        PRODUCT_NAME: Vydyvo
+        INFOPLIST_FILE: Vydyvo/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: NO
+        IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+        ENABLE_PREVIEWS: YES
+    preBuildScripts:
+      - name: "Sync Vydyvo Web Assets (--no-webm)"
+        basedOnDependencyAnalysis: false
+        script: |
+          if [ -f "${PROJECT_DIR}/../../scripts/sync-web-assets.mjs" ] && command -v node >/dev/null 2>&1; then
+            node "${PROJECT_DIR}/../../scripts/sync-web-assets.mjs" "${PROJECT_DIR}/Vydyvo/www" --no-webm
+          elif [ ! -f "${PROJECT_DIR}/Vydyvo/www/index.html" ]; then
+            echo "error: Відсутні веб-асети Vydyvo/www. Запустіть: node scripts/sync-web-assets.mjs platforms/ios/Vydyvo/www --no-webm" >&2
+            exit 1
+          fi

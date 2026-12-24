@@ -1,0 +1,2670 @@
+/**
+ * Головний контролер відеоплеєра «Видиво»:
+ * інтеграція HTMLVideoElement, TextTrack з AbortController (C-2, M-1), HUD Auto-Hide,
+ * touch scrubbing (C-4), A–B цикл (B-7), автоперехід (B-6, M-9), знімок кадру,
+ * гарячі клавіші (event.code EN+UA, B-2), WAI-ARIA Tabs, нативні <dialog> і popover із фолбеками,
+ * Drag & Drop та синхронізація тем.
+ */
+
+import { PLAYBACK_RATES, STORAGE_KEYS, getActiveChapterIndex } from '../state/store.js';
+import { clamp, formatSpeedUk, formatTime } from '../utils/time.js';
+import { parseSubtitleFileContent } from '../utils/subtitles.js';
+import { deriveTitleFromUrl, validateVideoUrl } from '../utils/url-validator.js';
+
+const VIDEO_EXT_RE = /\.(mp4|webm|ogg|ogv|mov|mkv|m4v)$/i;
+const SUBTITLE_EXT_RE = /\.(vtt|srt)$/i;
+const FRAME_STEP_SECONDS = 1 / 30;
+const MAX_SUBTITLE_BYTES = 5 * 1024 * 1024; // 5 МБ (M-8)
+
+const RANGE_NATIVE_KEYS = new Set([
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'ArrowDown',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+]);
+
+const TEXT_INPUT_TYPES = new Set([
+  'text',
+  'url',
+  'search',
+  'email',
+  'password',
+  'number',
+  'tel',
+  'date',
+  'datetime-local',
+  'month',
+  'time',
+  'week',
+]);
+
+/**
+ * Чиста функція маршрутизації гарячих клавіш (B-2, L-3, L-8).
+ * Визначає, чи потрібно пропустити глобальний обробник, закрити фолбек-поповер або довідку.
+ * @param {{ key?: string, code?: string, shiftKey?: boolean, ctrlKey?: boolean, metaKey?: boolean, altKey?: boolean }} event
+ * @param {{
+ *   targetTag?: string,
+ *   targetInputType?: string,
+ *   targetIsContentEditable?: boolean,
+ *   targetIsInteractive?: boolean,
+ *   hasOpenDialog?: boolean,
+ *   isShortcutsDialogOpen?: boolean,
+ *   isSettingsPopoverOpen?: boolean,
+ *   supportsNativePopover?: boolean
+ * }} context
+ * @returns {'ignore' | 'close-shortcuts' | 'close-popover-fallback' | 'handle'}
+ */
+export function classifyShortcutEvent(event, context = {}) {
+  if (!event || event.ctrlKey || event.metaKey || event.altKey) {
+    return 'ignore';
+  }
+
+  const isHelpCombo =
+    event.key === '?' || (Boolean(event.shiftKey) && event.code === 'Slash');
+
+  // 1. Відкритий будь-який <dialog open>
+  if (context.hasOpenDialog) {
+    if (isHelpCombo && context.isShortcutsDialogOpen) {
+      return 'close-shortcuts';
+    }
+    return 'ignore';
+  }
+
+  // 2. Відкритий #settings-popover (вище за перевірку input, щоб Escape працював у фолбеку, B-2)
+  if (context.isSettingsPopoverOpen) {
+    if (!context.supportsNativePopover && event.key === 'Escape') {
+      return 'close-popover-fallback';
+    }
+    return 'ignore';
+  }
+
+  // 3. Елемент у фокусі
+  const tag = String(context.targetTag || '').toLowerCase();
+  const inputType = String(context.targetInputType || '').toLowerCase();
+
+  if (context.targetIsContentEditable || tag === 'textarea' || tag === 'select') {
+    return 'ignore';
+  }
+
+  if (tag === 'input') {
+    if (inputType === 'range') {
+      // Залишаємо нативним слайдерам навігаційні клавіші, решту хоткеїв (Space, K, F, M, C...) пропускаємо!
+      if (RANGE_NATIVE_KEYS.has(event.key) || RANGE_NATIVE_KEYS.has(event.code)) {
+        return 'ignore';
+      }
+      return 'handle';
+    }
+
+    if (inputType === 'checkbox' || inputType === 'radio') {
+      if (event.code === 'Space' || event.key === ' ') {
+        return 'ignore';
+      }
+      if (inputType === 'radio' && RANGE_NATIVE_KEYS.has(event.key)) {
+        return 'ignore';
+      }
+      return 'handle';
+    }
+
+    if (!inputType || TEXT_INPUT_TYPES.has(inputType)) {
+      return 'ignore';
+    }
+  }
+
+  // 4. Не перехоплюємо Space/Enter на кнопках, посиланнях, вкладках
+  if ((event.code === 'Space' || event.code === 'Enter') && context.targetIsInteractive) {
+    return 'ignore';
+  }
+
+  return 'handle';
+}
+
+/**
+ * Обирає найкраще джерело відео для поточного браузера/рушія:
+ * пріоритетно MP4 (H.264), а за відсутності H.264 (наприклад, відкриті збірки Electron) — WebM-резерв.
+ * @param {{ src?: string, fallbackSrc?: string } | null} video
+ * @param {(mime: string) => string} [canPlayType]
+ * @returns {string}
+ */
+export function resolvePlayableSource(video, canPlayType) {
+  if (!video || typeof video.src !== 'string' || !video.src) return '';
+  if (
+    video.fallbackSrc &&
+    typeof canPlayType === 'function' &&
+    canPlayType('video/mp4; codecs="avc1.42E01E"') === ''
+  ) {
+    return video.fallbackSrc;
+  }
+  return video.src;
+}
+
+/**
+ * Ініціалізує контролер плеєра.
+ * @param {{ dom: Record<string, HTMLElement>, store: ReturnType<import('../state/store.js').createStore>, renderer: ReturnType<import('../ui/renderer.js').createRenderer> }} deps
+ */
+export function createPlayerController({ dom, store, renderer }) {
+  const videoEl = /** @type {HTMLVideoElement} */ (dom.videoEl);
+  const supportsNativePopover = Object.hasOwn(HTMLElement.prototype, 'popover');
+  const supportsAnchorPositioning =
+    typeof CSS !== 'undefined' &&
+    typeof CSS.supports === 'function' &&
+    CSS.supports('position-area', 'block-start');
+  const supportsStandardPiP =
+    Boolean(document.pictureInPictureEnabled) &&
+    typeof videoEl.requestPictureInPicture === 'function';
+  const supportsWebkitPiP =
+    typeof videoEl.webkitSupportsPresentationMode === 'function' &&
+    typeof videoEl.webkitSetPresentationMode === 'function' &&
+    Boolean(videoEl.webkitSupportsPresentationMode('picture-in-picture'));
+  const supportsPiP = supportsStandardPiP || supportsWebkitPiP;
+
+  const mediaDarkQuery =
+    typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-color-scheme: dark)')
+      : null;
+
+  const controllerAbort = new AbortController();
+  const { signal: globalSignal } = controllerAbort;
+
+  let tracksAbortController = null;
+  let loadGeneration = 0;
+  let lastLoadAutoplay = false;
+  let isLoading = true;
+  let isScrubbing = false;
+  let inPiP = false;
+  let inWebkitFullscreen = false;
+  let theaterMode = false;
+  let activeChapterIndex = -1;
+  let lastCueSignature = '';
+  let retriedWithoutCors = false;
+  let retriedWithFallbackSrc = false;
+  let hideHudTimer = null;
+  let waitingTimer = null;
+  let autonextTimer = null;
+  let autonextSecondsLeft = 0;
+  let autonextTargetId = null;
+  let dragDepth = 0;
+  let highlightBookmarkTimer = null;
+  let highlightedBookmarkId = null;
+  let settingsKeyboardTrigger = false;
+  let clickPlayTimer = null;
+  let lastPointerType = 'mouse';
+  let suppressTouchPlayClick = false;
+  let abRafId = null;
+
+  // === Допоміжні перевірки стану ===
+  function isSettingsOpen() {
+    if (!dom.settingsPopover) return false;
+    if (supportsNativePopover) {
+      try {
+        return dom.settingsPopover.matches(':popover-open');
+      } catch {
+        return false;
+      }
+    }
+    return dom.settingsPopover.classList.contains('is-open-fallback');
+  }
+
+  function positionSettingsPopoverFallback() {
+    if (!dom.settingsPopover || supportsAnchorPositioning) return;
+    if (window.innerWidth < 640) {
+      dom.settingsPopover.style.removeProperty('right');
+      dom.settingsPopover.style.removeProperty('bottom');
+      return;
+    }
+    const triggerRect = dom.btnSettings.getBoundingClientRect();
+    const rightPx = Math.max(12, Math.round(window.innerWidth - triggerRect.right));
+    const bottomPx = Math.max(12, Math.round(window.innerHeight - triggerRect.top + 10));
+    dom.settingsPopover.style.right = `${rightPx}px`;
+    dom.settingsPopover.style.bottom = `${bottomPx}px`;
+  }
+
+  function closeSettingsPopover({ restoreFocus = false } = {}) {
+    if (!dom.settingsPopover || !isSettingsOpen()) return;
+    if (supportsNativePopover) {
+      dom.settingsPopover.hidePopover();
+    } else {
+      dom.settingsPopover.classList.remove('is-open-fallback');
+      dom.btnSettings.setAttribute('aria-expanded', 'false');
+      scheduleHideControls();
+      if (restoreFocus) {
+        dom.btnSettings.focus();
+      }
+    }
+  }
+
+  function toggleSettingsPopoverFallback() {
+    if (!dom.settingsPopover) return;
+    const willOpen = !isSettingsOpen();
+    if (willOpen) {
+      positionSettingsPopoverFallback();
+      dom.settingsPopover.classList.add('is-open-fallback');
+      dom.btnSettings.setAttribute('aria-expanded', 'true');
+      showControls(true);
+      if (settingsKeyboardTrigger || dom.btnSettings.matches(':focus-visible')) {
+        const firstFocusable = dom.settingsPopover.querySelector('input:checked, input, button');
+        firstFocusable?.focus();
+      }
+    } else {
+      closeSettingsPopover({ restoreFocus: true });
+    }
+    settingsKeyboardTrigger = false;
+  }
+
+  function getDuration() {
+    if (Number.isFinite(videoEl.duration) && videoEl.duration > 0) {
+      return videoEl.duration;
+    }
+    const current = store.getCurrentVideo();
+    return Number.isFinite(current?.duration) && current.duration > 0 ? current.duration : 0;
+  }
+
+  function isActiveGeneration(gen) {
+    return gen === loadGeneration;
+  }
+
+  function hasCompleteABLoop() {
+    const { a, b } = store.getState().abLoop;
+    return a !== null && b !== null && b > a;
+  }
+
+  // Точний моніторинг A–B циклу через requestAnimationFrame (< 20 мс)
+  function stopABMonitor() {
+    if (abRafId !== null) {
+      cancelAnimationFrame(abRafId);
+      abRafId = null;
+    }
+  }
+
+  function startABMonitor() {
+    stopABMonitor();
+    if (!hasCompleteABLoop() || videoEl.paused || videoEl.ended) return;
+    const tick = () => {
+      if (!hasCompleteABLoop() || videoEl.paused || videoEl.ended) {
+        abRafId = null;
+        return;
+      }
+      const { a, b } = store.getState().abLoop;
+      if (!isScrubbing && a !== null && b !== null && b > a && videoEl.currentTime >= b) {
+        videoEl.currentTime = a;
+      }
+      abRafId = window.requestAnimationFrame(tick);
+    };
+    abRafId = window.requestAnimationFrame(tick);
+  }
+
+  // === Безпечний запуск відтворення (M-5) ===
+  function safePlay(expectedGen = loadGeneration) {
+    const playPromise = videoEl.play();
+    if (!playPromise || typeof playPromise.catch !== 'function') return;
+    playPromise.catch((err) => {
+      if (!isActiveGeneration(expectedGen)) return;
+      if (err?.name === 'AbortError') return;
+
+      renderer.renderPlayState({ paused: videoEl.paused, ended: videoEl.ended });
+      if (err?.name === 'NotAllowedError') {
+        renderer.showToast({
+          message: 'Автовідтворення заблоковано браузером. Натисніть «Відтворити».',
+          type: 'status',
+        });
+      } else {
+        renderer.showToast({
+          message: 'Не вдалося розпочати відтворення відео.',
+          type: 'error',
+        });
+      }
+    });
+  }
+
+  // === Теми оформлення (meta color-scheme + theme-color + data-theme + sync між вкладками) ===
+  function syncThemeColorMeta(theme) {
+    const themeMetas = document.querySelectorAll('meta[name="theme-color"]');
+    if (themeMetas.length === 0) return;
+
+    if (theme === 'dark' || theme === 'light') {
+      const color = theme === 'dark' ? '#111315' : '#F6F4EF';
+      themeMetas.forEach((m) => m.setAttribute('content', color));
+      return;
+    }
+
+    themeMetas.forEach((m) => {
+      const media = m.getAttribute('media') || '';
+      if (media.includes('dark')) m.setAttribute('content', '#111315');
+      else if (media.includes('light')) m.setAttribute('content', '#F6F4EF');
+    });
+  }
+
+  function applyTheme(theme, { announce = false } = {}) {
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    if (theme === 'light' || theme === 'dark') {
+      if (meta) meta.setAttribute('content', theme);
+      document.documentElement.dataset.theme = theme;
+    } else {
+      if (meta) meta.setAttribute('content', 'light dark');
+      delete document.documentElement.dataset.theme;
+    }
+
+    syncThemeColorMeta(theme);
+
+    const systemDark = Boolean(mediaDarkQuery?.matches);
+    renderer.renderTheme(theme, systemDark);
+
+    if (announce) {
+      if (theme === 'dark') renderer.announce('Увімкнено темну тему');
+      else if (theme === 'light') renderer.announce('Увімкнено світлу тему');
+      else renderer.announce('Тема відповідає системним налаштуванням');
+    }
+  }
+
+  // === Автоприховування HUD ===
+  function hasKeyboardFocusInHud() {
+    const active = document.activeElement;
+    if (!(active instanceof Element)) return false;
+    if (!dom.hudTop.contains(active) && !dom.hudBottom.contains(active)) return false;
+    try {
+      return active.matches(':focus-visible');
+    } catch {
+      return false;
+    }
+  }
+
+  function blurOnMouseClick(event) {
+    if (event && event.detail > 0 && event.currentTarget instanceof HTMLElement) {
+      event.currentTarget.blur();
+    }
+  }
+
+  function shouldKeepControlsVisible() {
+    return (
+      videoEl.paused ||
+      videoEl.ended ||
+      isScrubbing ||
+      isSettingsOpen() ||
+      !dom.autonextCard.hidden ||
+      !dom.stageError.hidden ||
+      dom.hudTop.matches(':hover') ||
+      dom.hudBottom.matches(':hover') ||
+      hasKeyboardFocusInHud()
+    );
+  }
+
+  function showControls(preventAutoHide = false) {
+    dom.playerStage.dataset.controlsHidden = 'false';
+    if (hideHudTimer) {
+      clearTimeout(hideHudTimer);
+      hideHudTimer = null;
+    }
+    if (!preventAutoHide) {
+      scheduleHideControls();
+    }
+  }
+
+  function scheduleHideControls() {
+    if (hideHudTimer) {
+      clearTimeout(hideHudTimer);
+      hideHudTimer = null;
+    }
+    if (shouldKeepControlsVisible()) {
+      dom.playerStage.dataset.controlsHidden = 'false';
+      return;
+    }
+    hideHudTimer = window.setTimeout(() => {
+      if (!shouldKeepControlsVisible()) {
+        dom.playerStage.dataset.controlsHidden = 'true';
+      }
+      hideHudTimer = null;
+    }, 3000);
+  }
+
+  // === Контракт TextTrack та рендер субтитрів (C-2, M-1, L-4) ===
+  function getActiveTextTrack() {
+    const video = store.getCurrentVideo();
+    if (!video || !video.activeSubtitleId) return null;
+    const trackEls = videoEl.querySelectorAll('track');
+    for (const el of trackEls) {
+      if (el.dataset.trackId === video.activeSubtitleId) {
+        return el.track || null;
+      }
+    }
+    return null;
+  }
+
+  function enforceTextTrackModes() {
+    const video = store.getCurrentVideo();
+    const activeId = video?.activeSubtitleId || null;
+    const trackEls = videoEl.querySelectorAll('track');
+    const managedTracks = new Set();
+    const useNativeCaptions = inPiP || inWebkitFullscreen;
+
+    trackEls.forEach((el) => {
+      const textTrack = el.track;
+      if (!textTrack) return;
+      managedTracks.add(textTrack);
+      const isActive = Boolean(activeId && el.dataset.trackId === activeId);
+      const desiredMode = isActive ? (useNativeCaptions ? 'showing' : 'hidden') : 'disabled';
+      if (textTrack.mode !== desiredMode) {
+        textTrack.mode = desiredMode;
+      }
+    });
+
+    // Захист від будь-яких сторонніх TextTrack поза PiP / системним iOS Fullscreen
+    if (!useNativeCaptions && videoEl.textTracks) {
+      for (let i = 0; i < videoEl.textTracks.length; i += 1) {
+        const tt = videoEl.textTracks[i];
+        if (!managedTracks.has(tt)) {
+          if (tt.mode !== 'disabled') tt.mode = 'disabled';
+        } else if (tt.mode === 'showing') {
+          tt.mode = 'hidden';
+        }
+      }
+    }
+  }
+
+  function syncActiveCues(force = false) {
+    const { settings } = store.getState();
+    if (inPiP || inWebkitFullscreen) {
+      renderer.renderSubtitles([], {
+        size: settings.subtitleSize,
+        bg: settings.subtitleBg,
+        hidden: true,
+      });
+      lastCueSignature = '';
+      return;
+    }
+
+    const activeTrack = getActiveTextTrack();
+    const cues = activeTrack && activeTrack.activeCues ? Array.from(activeTrack.activeCues) : [];
+    const signature = cues.map((c) => `${c.startTime}:${c.endTime}:${c.text}`).join('|');
+
+    if (!force && signature === lastCueSignature) return;
+    lastCueSignature = signature;
+
+    renderer.renderSubtitles(cues, {
+      size: settings.subtitleSize,
+      bg: settings.subtitleBg,
+      hidden: false,
+    });
+  }
+
+  function rebuildVideoTracks(video, expectedGen = loadGeneration) {
+    // M-1: очищаємо старі слухачі та переводимо старі треки у disabled
+    if (tracksAbortController) {
+      tracksAbortController.abort();
+    }
+    tracksAbortController = new AbortController();
+    const { signal } = tracksAbortController;
+
+    const oldTracks = videoEl.querySelectorAll('track');
+    oldTracks.forEach((el) => {
+      if (el.track) {
+        el.track.mode = 'disabled';
+      }
+      el.remove();
+    });
+    lastCueSignature = '';
+
+    if (!video || !Array.isArray(video.subtitles) || video.subtitles.length === 0) {
+      syncActiveCues(true);
+      return;
+    }
+
+    for (const sub of video.subtitles) {
+      const trackEl = document.createElement('track');
+      trackEl.kind = 'subtitles';
+      trackEl.label = sub.label;
+      trackEl.srclang = sub.srclang || 'uk';
+      trackEl.src = sub.src;
+      trackEl.dataset.trackId = sub.id;
+
+      trackEl.addEventListener(
+        'load',
+        () => {
+          if (!isActiveGeneration(expectedGen)) return;
+          enforceTextTrackModes();
+          syncActiveCues(true);
+        },
+        { signal },
+      );
+
+      videoEl.appendChild(trackEl);
+
+      if (trackEl.track) {
+        trackEl.track.addEventListener(
+          'cuechange',
+          () => {
+            if (!isActiveGeneration(expectedGen)) return;
+            syncActiveCues(false);
+          },
+          { signal },
+        );
+      }
+    }
+
+    enforceTextTrackModes();
+    syncActiveCues(true);
+  }
+
+  // === Автоперехід (Autonext, B-6, M-9) ===
+  function cancelAutonext() {
+    if (autonextTimer) {
+      clearInterval(autonextTimer);
+      autonextTimer = null;
+    }
+    autonextSecondsLeft = 0;
+    autonextTargetId = null;
+    renderer.renderAutonext({ visible: false, secondsLeft: 0, nextVideo: null });
+  }
+
+  function startAutonext() {
+    const nextVideo = store.getNextVideo();
+    if (!nextVideo) return;
+
+    cancelAutonext();
+    autonextSecondsLeft = 5;
+    autonextTargetId = nextVideo.id;
+    renderer.renderAutonext({ visible: true, secondsLeft: autonextSecondsLeft, nextVideo });
+    renderer.announce(`Наступне відео «${nextVideo.title}» почнеться через 5 секунд`);
+    showControls(true);
+
+    autonextTimer = window.setInterval(() => {
+      const currentNext = store.getNextVideo();
+      if (!currentNext || currentNext.id !== autonextTargetId) {
+        cancelAutonext();
+        renderer.renderPlayState({ paused: true, ended: videoEl.ended });
+        return;
+      }
+
+      autonextSecondsLeft -= 1;
+      if (autonextSecondsLeft <= 0) {
+        cancelAutonext();
+        if (store.selectNext()) {
+          refreshPlaylistUI();
+          loadCurrentVideo({ autoplay: true });
+        }
+        return;
+      }
+      renderer.renderAutonext({ visible: true, secondsLeft: autonextSecondsLeft, nextVideo: currentNext });
+    }, 1000);
+  }
+
+  // === Завантаження поточного відео (B-8) ===
+  function loadCurrentVideo({ autoplay = false } = {}) {
+    loadGeneration += 1;
+    const gen = loadGeneration;
+    lastLoadAutoplay = Boolean(autoplay);
+    videoEl.dataset.loadGen = String(gen);
+    retriedWithoutCors = false;
+    retriedWithFallbackSrc = false;
+    stopABMonitor();
+    cancelAutonext();
+    clearWaitingTimer();
+    renderer.renderError('');
+
+    const video = store.getCurrentVideo();
+    const state = store.getState();
+
+    if (!video) {
+      isLoading = false;
+      videoEl.pause();
+      videoEl.removeAttribute('src');
+      videoEl.removeAttribute('poster');
+      videoEl.load();
+      rebuildVideoTracks(null, gen);
+      renderer.renderLoading(false);
+      renderer.renderVideoMeta(null);
+      renderer.renderTimeAndSeek({ currentTime: 0, duration: 0, isLoading: false, isScrubbing: false });
+      renderer.renderPlayState({ paused: true, ended: false });
+      renderer.renderChapters(null, -1, { onSeek: handleChapterSeek });
+      renderer.renderBookmarks([], { onSeek: handleBookmarkSeek, onDelete: handleDeleteBookmark });
+      renderer.renderSubtitleControls(null, state.settings, { onSelectTrack: handleSelectSubtitleTrack });
+      renderer.renderABLoop(state.abLoop, 0);
+      renderer.renderSeekMarkers(null, [], 0);
+      return;
+    }
+
+    isLoading = true;
+    activeChapterIndex = getActiveChapterIndex(video, 0);
+
+    renderer.renderLoading(true);
+    renderer.renderVideoMeta(video);
+    renderer.renderTimeAndSeek({ currentTime: 0, duration: 0, isLoading: true, isScrubbing: false });
+    renderer.renderPlayState({ paused: true, ended: false });
+    renderer.renderBuffered(null, 0);
+    renderer.renderChapters(video, activeChapterIndex, { onSeek: handleChapterSeek });
+    renderer.renderActiveChapter(video, activeChapterIndex);
+    renderer.renderBookmarks(store.getBookmarks(video.id), {
+      highlightId: highlightedBookmarkId,
+      onSeek: handleBookmarkSeek,
+      onDelete: handleDeleteBookmark,
+    });
+    renderer.renderSubtitleControls(video, state.settings, { onSelectTrack: handleSelectSubtitleTrack });
+    renderer.renderABLoop(state.abLoop, video.duration || 0);
+    renderer.renderSeekMarkers(video, store.getBookmarks(video.id), video.duration || 0);
+
+    videoEl.crossOrigin = 'anonymous';
+    if (video.poster) {
+      videoEl.poster = video.poster;
+    } else {
+      videoEl.removeAttribute('poster');
+    }
+
+    const chosenSrc = resolvePlayableSource(video, (mime) =>
+      typeof videoEl.canPlayType === 'function' ? videoEl.canPlayType(mime) : '',
+    );
+    retriedWithFallbackSrc = Boolean(video.fallbackSrc && chosenSrc === video.fallbackSrc);
+    videoEl.src = chosenSrc;
+    rebuildVideoTracks(video, gen);
+    applySettingsToVideoElement();
+    videoEl.load();
+
+    if (autoplay) {
+      safePlay(gen);
+    }
+  }
+
+  function applySettingsToVideoElement() {
+    const { settings } = store.getState();
+    videoEl.volume = clamp(settings.volume, 0, 1);
+    videoEl.muted = Boolean(settings.muted);
+    videoEl.defaultPlaybackRate = settings.playbackRate;
+    videoEl.playbackRate = settings.playbackRate;
+    // B-7: якщо активний повний A–B цикл, вимикаємо нативний loop, щоб ended гарантовано повертав на точку A
+    videoEl.loop = hasCompleteABLoop() ? false : Boolean(settings.loop);
+  }
+
+  function clearWaitingTimer() {
+    if (waitingTimer) {
+      clearTimeout(waitingTimer);
+      waitingTimer = null;
+    }
+  }
+
+  // === Дії відтворення ===
+  function togglePlay() {
+    const video = store.getCurrentVideo();
+    if (!video) return;
+    cancelAutonext();
+
+    if (videoEl.ended) {
+      videoEl.currentTime = hasCompleteABLoop() ? store.getState().abLoop.a : 0;
+      safePlay();
+      renderer.announce('Відтворення');
+      return;
+    }
+
+    if (videoEl.paused) {
+      safePlay();
+      renderer.announce('Відтворення');
+    } else {
+      videoEl.pause();
+      renderer.announce('Пауза');
+    }
+  }
+
+  function seekTo(targetSeconds, { showOsdText = '', osdPosition = 'center', announceText = '' } = {}) {
+    const duration = getDuration();
+    if (duration <= 0) return;
+    cancelAutonext();
+
+    const clamped = clamp(targetSeconds, 0, duration);
+    videoEl.currentTime = clamped;
+    renderer.renderTimeAndSeek({
+      currentTime: clamped,
+      duration,
+      isLoading: false,
+      isScrubbing: false,
+    });
+    updateActiveChapter(clamped);
+    syncActiveCues(false);
+
+    if (showOsdText) renderer.showOsd(showOsdText, osdPosition);
+    if (announceText) renderer.announce(announceText);
+    showControls();
+  }
+
+  function seekBy(deltaSeconds) {
+    const duration = getDuration();
+    if (duration <= 0) return;
+    const next = clamp(videoEl.currentTime + deltaSeconds, 0, duration);
+    const sign = deltaSeconds < 0 ? '−' : '+';
+    const absSec = Math.abs(deltaSeconds);
+    const osd = `${sign}${absSec} с`;
+    const pos = deltaSeconds < 0 ? 'left' : 'right';
+    const announceDelta = deltaSeconds < 0 ? `-${absSec}` : `+${absSec}`;
+    seekTo(next, {
+      showOsdText: osd,
+      osdPosition: pos,
+      announceText: `Перемотано на ${announceDelta} секунд, поточний час ${formatTime(next)}`,
+    });
+  }
+
+  function stepFrame(direction) {
+    const duration = getDuration();
+    if (duration <= 0) return;
+    cancelAutonext();
+    if (!videoEl.paused) {
+      videoEl.pause();
+    }
+    const next = clamp(videoEl.currentTime + direction * FRAME_STEP_SECONDS, 0, duration);
+    videoEl.currentTime = next;
+    renderer.renderTimeAndSeek({
+      currentTime: next,
+      duration,
+      isLoading: false,
+      isScrubbing: false,
+    });
+    const isForward = direction > 0;
+    renderer.showOsd(isForward ? '+1 кадр' : '−1 кадр', isForward ? 'right' : 'left');
+    renderer.announce(isForward ? 'Наступний кадр' : 'Попередній кадр');
+    showControls();
+  }
+
+  function setVolumePct(pct, { showOsd = false } = {}) {
+    const clampedPct = clamp(Math.round(pct), 0, 100);
+    const vol = clampedPct / 100;
+    const muted = clampedPct === 0;
+    store.updateSettings({ volume: vol, muted });
+    applySettingsToVideoElement();
+    renderer.renderVolume(store.getState().settings);
+
+    if (showOsd) {
+      if (muted) {
+        renderer.showOsd('Звук вимкнено');
+        renderer.announce('Звук вимкнено');
+      } else {
+        renderer.showOsd(`Гучність ${clampedPct}%`);
+        renderer.announce(`Гучність ${clampedPct} відсотків`);
+      }
+    }
+  }
+
+  function toggleMute({ showOsd = true } = {}) {
+    const { settings } = store.getState();
+    const nextMuted = !settings.muted;
+    let nextVolume = settings.volume;
+    if (!nextMuted && nextVolume === 0) {
+      nextVolume = 0.5;
+    }
+    store.updateSettings({ muted: nextMuted, volume: nextVolume });
+    applySettingsToVideoElement();
+    renderer.renderVolume(store.getState().settings);
+
+    if (showOsd) {
+      const pct = Math.round(nextVolume * 100);
+      if (nextMuted) {
+        renderer.showOsd('Звук вимкнено');
+        renderer.announce('Звук вимкнено');
+      } else {
+        renderer.showOsd(`Гучність ${pct}%`);
+        renderer.announce(`Гучність ${pct} відсотків`);
+      }
+    }
+  }
+
+  function setPlaybackRate(rate, { showOsd = true } = {}) {
+    if (!PLAYBACK_RATES.includes(rate)) return;
+    store.updateSettings({ playbackRate: rate });
+    applySettingsToVideoElement();
+    renderer.renderSpeed(rate);
+    if (showOsd) {
+      const label = `Швидкість ${formatSpeedUk(rate)}`;
+      renderer.showOsd(label);
+      renderer.announce(label);
+    }
+  }
+
+  function stepPlaybackRate(delta) {
+    const currentRate = store.getState().settings.playbackRate;
+    const idx = PLAYBACK_RATES.indexOf(currentRate);
+    const nextIdx = clamp((idx === -1 ? 3 : idx) + delta, 0, PLAYBACK_RATES.length - 1);
+    setPlaybackRate(PLAYBACK_RATES[nextIdx], { showOsd: true });
+  }
+
+  function updateActiveChapter(currentTime) {
+    const video = store.getCurrentVideo();
+    const nextIdx = getActiveChapterIndex(video, currentTime);
+    if (nextIdx !== activeChapterIndex) {
+      activeChapterIndex = nextIdx;
+      renderer.renderActiveChapter(video, activeChapterIndex);
+    }
+  }
+
+  // === Субтитри ===
+  function handleSelectSubtitleTrack(trackId) {
+    const video = store.getCurrentVideo();
+    if (!video) return;
+    store.setActiveSubtitleTrack(video.id, trackId);
+    enforceTextTrackModes();
+    syncActiveCues(true);
+    const updated = store.getCurrentVideo();
+    renderer.renderSubtitleControls(updated, store.getState().settings, {
+      onSelectTrack: handleSelectSubtitleTrack,
+    });
+
+    if (trackId) {
+      const active = updated?.subtitles.find((t) => t.id === trackId);
+      renderer.showOsd('Субтитри увімкнено');
+      renderer.announce(`Субтитри увімкнено: ${active?.label || 'активна доріжка'}`);
+    } else {
+      renderer.showOsd('Субтитри вимкнено');
+      renderer.announce('Субтитри вимкнено');
+    }
+  }
+
+  function handleCcButton() {
+    const video = store.getCurrentVideo();
+    if (!video) return;
+
+    if (!video.subtitles || video.subtitles.length === 0) {
+      dom.fileSubtitleInput.click();
+      return;
+    }
+
+    const result = store.toggleSubtitles(video.id);
+    if (!result.toggled) return;
+    enforceTextTrackModes();
+    syncActiveCues(true);
+    renderer.renderSubtitleControls(store.getCurrentVideo(), store.getState().settings, {
+      onSelectTrack: handleSelectSubtitleTrack,
+    });
+
+    if (result.activeTrack) {
+      renderer.showOsd('Субтитри увімкнено');
+      renderer.announce(`Субтитри увімкнено: ${result.activeTrack.label}`);
+    } else {
+      renderer.showOsd('Субтитри вимкнено');
+      renderer.announce('Субтитри вимкнено');
+    }
+  }
+
+  // B-4 + M-8: захист від race conditions, ліміт розміру файлу та гарантоване revokeObjectURL
+  async function importSubtitleFile(file) {
+    const initialVideo = store.getCurrentVideo();
+    if (!initialVideo) {
+      renderer.showToast({
+        message: 'Спочатку відкрийте відео, щоб додати до нього субтитри.',
+        type: 'error',
+      });
+      return;
+    }
+
+    if (file.size > MAX_SUBTITLE_BYTES) {
+      renderer.showToast({
+        message: `Файл субтитрів «${file.name}» занадто великий (максимум 5 МБ).`,
+        type: 'error',
+      });
+      return;
+    }
+
+    const targetVideoId = initialVideo.id;
+    let blobUrl = '';
+
+    try {
+      const text = await file.text();
+      const { vttContent } = parseSubtitleFileContent(text, file.name);
+      const blob = new Blob([vttContent], { type: 'text/vtt;charset=utf-8' });
+      blobUrl = URL.createObjectURL(blob);
+      const cleanName = file.name.replace(/\.(vtt|srt)$/i, '') || 'Зовнішні субтитри';
+
+      const added = store.addSubtitleTrack(targetVideoId, {
+        label: cleanName,
+        srclang: 'uk',
+        src: blobUrl,
+        isObjectUrl: true,
+      });
+
+      if (!added) {
+        URL.revokeObjectURL(blobUrl);
+        return;
+      }
+
+      const currentVideo = store.getCurrentVideo();
+      if (currentVideo && currentVideo.id === targetVideoId) {
+        rebuildVideoTracks(currentVideo, loadGeneration);
+        renderer.renderSubtitleControls(currentVideo, store.getState().settings, {
+          onSelectTrack: handleSelectSubtitleTrack,
+        });
+        renderer.renderVideoMeta(currentVideo, {
+          duration: getDuration(),
+          videoWidth: videoEl.videoWidth,
+          videoHeight: videoEl.videoHeight,
+        });
+      }
+
+      renderer.showToast({
+        message: `Субтитри «${file.name}» додано`,
+        type: 'success',
+      });
+      renderer.announce(`Файл субтитрів «${file.name}» додано та увімкнено`);
+    } catch {
+      if (blobUrl) {
+        URL.revokeObjectURL(blobUrl);
+      }
+      renderer.showToast({
+        message: `Не вдалося прочитати файл субтитрів «${file.name}». Переконайтеся, що файл у кодуванні UTF-8 має коректний формат SRT або WebVTT.`,
+        type: 'error',
+      });
+    }
+  }
+
+  // === Локальні відеофайли та URL ===
+  function importVideoFiles(files) {
+    const entries = files.map((file) => {
+      const src = URL.createObjectURL(file);
+      const title = file.name.replace(VIDEO_EXT_RE, '').trim() || file.name;
+      return { title, src, isObjectUrl: true };
+    });
+
+    if (entries.length === 0) return;
+    store.addLocalVideos(entries);
+    refreshPlaylistUI();
+    loadCurrentVideo({ autoplay: true });
+    renderer.announce(`Додано відео: ${entries[0].title}`);
+  }
+
+  async function handleDroppedOrSelectedFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (files.length === 0) return;
+
+    const videoFiles = [];
+    const subtitleFiles = [];
+    const unsupported = [];
+
+    for (const file of files) {
+      if (SUBTITLE_EXT_RE.test(file.name) || file.type === 'text/vtt') {
+        subtitleFiles.push(file);
+      } else if (VIDEO_EXT_RE.test(file.name) || file.type.startsWith('video/')) {
+        videoFiles.push(file);
+      } else {
+        unsupported.push(file);
+      }
+    }
+
+    if (videoFiles.length > 0) {
+      importVideoFiles(videoFiles);
+    }
+
+    for (const subFile of subtitleFiles) {
+      await importSubtitleFile(subFile);
+    }
+
+    for (const badFile of unsupported) {
+      renderer.showToast({
+        message: `Файл «${badFile.name}» не розпізнано. Перетягніть відео (.mp4, .webm, .ogg, .mov, .mkv) або субтитри (.vtt, .srt).`,
+        type: 'error',
+      });
+    }
+  }
+
+  // === Закладки ===
+  function addBookmarkAtCurrent(note = '', { fromQuickButton = false } = {}) {
+    const video = store.getCurrentVideo();
+    if (!video) return;
+
+    const time = Math.floor(videoEl.currentTime || 0);
+    const result = store.addBookmark(video.id, time, note);
+    const formatted = formatTime(result.bookmark.time);
+
+    if (result.status === 'duplicate') {
+      highlightedBookmarkId = result.bookmark.id;
+      if (highlightBookmarkTimer) clearTimeout(highlightBookmarkTimer);
+      highlightBookmarkTimer = window.setTimeout(() => {
+        highlightedBookmarkId = null;
+        refreshBookmarksUI();
+      }, 2200);
+
+      refreshBookmarksUI();
+      renderer.showToast({
+        message: `Закладка на ${formatted} уже існує`,
+        type: 'status',
+      });
+      renderer.announce(`Закладка на ${formatted} уже існує`);
+      if (fromQuickButton) {
+        activateTab('tab-bookmarks', false);
+      }
+      return;
+    }
+
+    refreshBookmarksUI();
+    renderer.renderSeekMarkers(video, store.getBookmarks(video.id), getDuration());
+    renderer.showToast({
+      message: `Закладку на ${formatted} збережено`,
+      type: 'success',
+    });
+    renderer.announce(`Закладку на ${formatted} збережено`);
+  }
+
+  function handleBookmarkSeek(time) {
+    seekTo(time, {
+      announceText: `Перехід до закладки ${formatTime(time)}`,
+    });
+  }
+
+  function handleDeleteBookmark(bookmarkId) {
+    const video = store.getCurrentVideo();
+    if (!video) return;
+    const removed = store.removeBookmark(video.id, bookmarkId);
+    if (!removed) return;
+
+    const videoId = video.id;
+    const timeStr = formatTime(removed.time);
+    refreshBookmarksUI();
+    renderer.renderSeekMarkers(video, store.getBookmarks(videoId), getDuration());
+    renderer.announce(`Закладку на ${timeStr} видалено`);
+
+    renderer.showToast({
+      message: `Закладку на ${timeStr} видалено`,
+      type: 'status',
+      undoLabel: 'Скасувати',
+      onUndo: () => {
+        store.restoreBookmark(videoId, removed);
+        refreshBookmarksUI();
+        const cur = store.getCurrentVideo();
+        if (cur && cur.id === videoId) {
+          renderer.renderSeekMarkers(cur, store.getBookmarks(videoId), getDuration());
+        }
+        renderer.announce(`Закладку на ${timeStr} відновлено`);
+      },
+    });
+  }
+
+  function handleChapterSeek(time, title) {
+    seekTo(time, {
+      announceText: `Розділ «${title}», ${formatTime(time)}`,
+    });
+  }
+
+  // === Плейлист ===
+  function handleSelectVideo(id) {
+    if (store.getCurrentVideo()?.id === id) {
+      togglePlay();
+      return;
+    }
+    if (store.selectVideo(id)) {
+      refreshPlaylistUI();
+      loadCurrentVideo({ autoplay: true });
+    }
+  }
+
+  function handleDeleteVideo(id) {
+    const snapshot = store.removeVideo(id);
+    if (!snapshot) return;
+
+    // B-6: скасовуємо автоперехід, якщо видалено поточне або заплановане наступне відео
+    if (autonextTargetId && (snapshot.wasCurrent || autonextTargetId === id)) {
+      cancelAutonext();
+      renderer.renderPlayState({ paused: true, ended: videoEl.ended });
+    }
+
+    refreshPlaylistUI();
+    if (snapshot.wasCurrent) {
+      loadCurrentVideo({ autoplay: false });
+    }
+
+    const title = snapshot.removed.title;
+    renderer.announce(`Відео «${title}» видалено з плейлиста`);
+
+    renderer.showToast({
+      message: `Відео «${title}» видалено з плейлиста`,
+      type: 'status',
+      undoLabel: 'Скасувати',
+      onUndo: () => {
+        store.restoreVideo(snapshot);
+        refreshPlaylistUI();
+        if (snapshot.wasCurrent) {
+          loadCurrentVideo({ autoplay: false });
+        }
+        renderer.announce(`Відео «${title}» відновлено у плейлисті`);
+      },
+      onDismiss: () => {
+        store.finalizeRemovedVideo(snapshot.removed);
+      },
+    });
+  }
+
+  function refreshPlaylistUI() {
+    renderer.renderPlaylist(store.getState(), {
+      onSelect: handleSelectVideo,
+      onDelete: handleDeleteVideo,
+    });
+  }
+
+  function refreshBookmarksUI() {
+    const video = store.getCurrentVideo();
+    const list = video ? store.getBookmarks(video.id) : [];
+    renderer.renderBookmarks(list, {
+      highlightId: highlightedBookmarkId,
+      onSeek: handleBookmarkSeek,
+      onDelete: handleDeleteBookmark,
+    });
+  }
+
+  // === A–B цикл (B-7 + rAF) ===
+  function handleSetPointA() {
+    const duration = getDuration();
+    if (!store.getCurrentVideo() || duration <= 0) return;
+    const t = clamp(videoEl.currentTime || 0, 0, duration);
+    const ab = store.setPointA(t, duration);
+    applySettingsToVideoElement();
+    if (hasCompleteABLoop()) startABMonitor();
+    else stopABMonitor();
+    renderer.renderABLoop(ab, duration);
+    renderer.showOsd(`Точка A: ${formatTime(ab.a)}`);
+    renderer.announce(`Встановлено точку A на ${formatTime(ab.a)}`);
+  }
+
+  function handleSetPointB() {
+    const duration = getDuration();
+    if (!store.getCurrentVideo() || duration <= 0) return;
+    const t = clamp(videoEl.currentTime || 0, 0, duration);
+    const ab = store.setPointB(t, duration);
+    applySettingsToVideoElement();
+    startABMonitor();
+    renderer.renderABLoop(ab, duration);
+    const aText = formatTime(ab.a ?? 0);
+    const bText = formatTime(ab.b ?? 0);
+    renderer.showOsd(`A–B: ${aText} – ${bText}`);
+    renderer.announce(`Увімкнено повтор фрагмента з ${aText} до ${bText}`);
+  }
+
+  function handleResetAB() {
+    if (!store.resetAB()) return;
+    stopABMonitor();
+    applySettingsToVideoElement();
+    renderer.renderABLoop(store.getState().abLoop, getDuration());
+    renderer.showOsd('Повтор A–B скинуто');
+    renderer.announce('Повтор фрагмента A–B скинуто');
+  }
+
+  // === Знімок кадру PNG ===
+  function captureSnapshot() {
+    if (videoEl.readyState < 2 || videoEl.videoWidth === 0 || videoEl.videoHeight === 0) {
+      renderer.showToast({
+        message: 'Зачекайте завантаження відео, щоб зберегти знімок кадру.',
+        type: 'error',
+      });
+      return;
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = videoEl.videoWidth;
+    canvas.height = videoEl.videoHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    try {
+      ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          renderer.showToast({
+            message:
+              'Не вдалося зберегти знімок кадру: зовнішній сервер забороняє експорт зображення з цього відео.',
+            type: 'error',
+          });
+          return;
+        }
+        const blobUrl = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        const stamp = formatTime(videoEl.currentTime).replace(/:/g, '-');
+        link.href = blobUrl;
+        link.download = `vydyvo-kadr-${stamp}.png`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+
+        renderer.showOsd('Знімок кадру збережено');
+        renderer.announce('Знімок поточного кадру збережено у форматі PNG');
+      }, 'image/png');
+    } catch {
+      renderer.showToast({
+        message:
+          'Не вдалося зберегти знімок кадру: зовнішній сервер забороняє експорт зображення з цього відео.',
+        type: 'error',
+      });
+    }
+  }
+
+  // === Режими: Fullscreen (включно з iOS WebKit), Theater, PiP (стандартний + iOS WebKit) ===
+  async function toggleFullscreen() {
+    try {
+      if (document.fullscreenElement === dom.playerStage) {
+        await document.exitFullscreen();
+      } else if (inWebkitFullscreen && typeof videoEl.webkitExitFullscreen === 'function') {
+        videoEl.webkitExitFullscreen();
+      } else if (
+        document.fullscreenEnabled !== false &&
+        typeof dom.playerStage.requestFullscreen === 'function'
+      ) {
+        await dom.playerStage.requestFullscreen();
+      } else if (typeof videoEl.webkitEnterFullscreen === 'function') {
+        // iPhone Safari: системний повноекранний режим із нативними українськими субтитрами
+        videoEl.webkitEnterFullscreen();
+      } else {
+        throw new Error('Fullscreen API unavailable');
+      }
+    } catch {
+      if (typeof videoEl.webkitEnterFullscreen === 'function') {
+        try {
+          videoEl.webkitEnterFullscreen();
+          return;
+        } catch {
+          // Фолбек до сповіщення про помилку нижче
+        }
+      }
+      renderer.showToast({
+        message: 'Не вдалося перейти в повноекранний режим.',
+        type: 'error',
+      });
+    }
+  }
+
+  function toggleTheater() {
+    theaterMode = !theaterMode;
+    renderer.renderTheaterState(theaterMode);
+    renderer.announce(theaterMode ? 'Увімкнено режим театру' : 'Вимкнено режим театру');
+  }
+
+  async function togglePiP() {
+    if (!supportsPiP) {
+      renderer.showToast({
+        message:
+          'Режим «Картинка в картинці» недоступний у цьому браузері або заблокований налаштуваннями.',
+        type: 'error',
+      });
+      return;
+    }
+
+    try {
+      if (supportsStandardPiP) {
+        if (document.pictureInPictureElement === videoEl) {
+          await document.exitPictureInPicture();
+        } else {
+          await videoEl.requestPictureInPicture();
+        }
+      } else if (supportsWebkitPiP) {
+        const nextMode =
+          videoEl.webkitPresentationMode === 'picture-in-picture'
+            ? 'inline'
+            : 'picture-in-picture';
+        videoEl.webkitSetPresentationMode(nextMode);
+      }
+    } catch {
+      renderer.showToast({
+        message:
+          'Режим «Картинка в картинці» недоступний у цьому браузері або заблокований налаштуваннями.',
+        type: 'error',
+      });
+    }
+  }
+
+  // === WAI-ARIA Tabs ===
+  const tabButtons = Array.from(document.querySelectorAll('.tabs-bar [role="tab"]'));
+
+  function activateTab(tabId, focusTab = true) {
+    tabButtons.forEach((btn) => {
+      const selected = btn.id === tabId;
+      btn.setAttribute('aria-selected', selected ? 'true' : 'false');
+      btn.setAttribute('tabindex', selected ? '0' : '-1');
+      const panelId = btn.getAttribute('aria-controls');
+      const panel = panelId ? document.getElementById(panelId) : null;
+      if (panel) panel.hidden = !selected;
+      if (selected && focusTab) btn.focus();
+    });
+  }
+
+  function setupTabs() {
+    tabButtons.forEach((btn, idx) => {
+      btn.addEventListener('click', () => activateTab(btn.id, false), { signal: globalSignal });
+      btn.addEventListener(
+        'keydown',
+        (event) => {
+          let nextIdx = -1;
+          if (event.key === 'ArrowRight') {
+            nextIdx = (idx + 1) % tabButtons.length;
+          } else if (event.key === 'ArrowLeft') {
+            nextIdx = (idx - 1 + tabButtons.length) % tabButtons.length;
+          } else if (event.key === 'Home') {
+            nextIdx = 0;
+          } else if (event.key === 'End') {
+            nextIdx = tabButtons.length - 1;
+          } else {
+            return;
+          }
+
+          event.preventDefault();
+          event.stopPropagation();
+          activateTab(tabButtons[nextIdx].id, true);
+        },
+        { signal: globalSignal },
+      );
+    });
+  }
+
+  // === Фолбек closedby="any" для Safari ===
+  function setupDialogBackdropFallback(dialog) {
+    if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return;
+
+    let pointerDownOutside = false;
+
+    const isOutside = (event) => {
+      const rect = dialog.getBoundingClientRect();
+      return (
+        event.clientX < rect.left ||
+        event.clientX > rect.right ||
+        event.clientY < rect.top ||
+        event.clientY > rect.bottom
+      );
+    };
+
+    dialog.addEventListener(
+      'pointerdown',
+      (event) => {
+        pointerDownOutside = event.target === dialog && isOutside(event);
+      },
+      { signal: globalSignal },
+    );
+
+    dialog.addEventListener(
+      'pointerup',
+      (event) => {
+        if (pointerDownOutside && event.target === dialog && isOutside(event)) {
+          dialog.close();
+        }
+        pointerDownOutside = false;
+      },
+      { signal: globalSignal },
+    );
+  }
+
+  // === Шкала прогресу (Pointer scrubbing + hover tooltip + blur M-4) ===
+  function getTimeAtClientX(clientX) {
+    const duration = getDuration();
+    if (duration <= 0) return { time: 0, xPx: 0, wrapWidth: 0 };
+    const visualRect = dom.seekbarWrap.querySelector('.seekbar-visual').getBoundingClientRect();
+    const wrapRect = dom.seekbarWrap.getBoundingClientRect();
+    const ratio = clamp((clientX - visualRect.left) / Math.max(visualRect.width, 1), 0, 1);
+    const xPx = clamp(clientX - wrapRect.left, 0, wrapRect.width);
+    return {
+      time: ratio * duration,
+      xPx,
+      wrapWidth: wrapRect.width,
+    };
+  }
+
+  function updateSeekTooltip(time, xPx, wrapWidth) {
+    const video = store.getCurrentVideo();
+    const chIdx = getActiveChapterIndex(video, time);
+    const chapterTitle = chIdx >= 0 ? video.chapters[chIdx].title : '';
+    renderer.renderTooltip({ visible: true, xPx, wrapWidth, time, chapterTitle });
+  }
+
+  function hideSeekTooltip() {
+    renderer.renderTooltip({ visible: false, xPx: 0, wrapWidth: 0, time: 0, chapterTitle: '' });
+  }
+
+  function setupSeekbar() {
+    dom.seekbarInput.addEventListener(
+      'pointerdown',
+      (event) => {
+        if (dom.seekbarInput.disabled) return;
+        isScrubbing = true;
+        dom.seekbarWrap.dataset.scrubbing = 'true';
+        dom.playerStage.dataset.scrubbing = 'true';
+        cancelAutonext();
+        showControls(true);
+
+        const { time, xPx, wrapWidth } = getTimeAtClientX(event.clientX);
+        updateSeekTooltip(time, xPx, wrapWidth);
+      },
+      { signal: globalSignal },
+    );
+
+    dom.seekbarInput.addEventListener(
+      'input',
+      () => {
+        const duration = getDuration();
+        if (duration <= 0) return;
+        const targetTime = clamp(Number(dom.seekbarInput.value), 0, duration);
+        renderer.renderScrubPreview({ time: targetTime, duration });
+        videoEl.currentTime = targetTime;
+        updateActiveChapter(targetTime);
+        syncActiveCues(false);
+
+        const wrapRect = dom.seekbarWrap.getBoundingClientRect();
+        const visualRect = dom.seekbarWrap.querySelector('.seekbar-visual').getBoundingClientRect();
+        const ratio = targetTime / duration;
+        const xPx = visualRect.left - wrapRect.left + ratio * visualRect.width;
+        updateSeekTooltip(targetTime, xPx, wrapRect.width);
+      },
+      { signal: globalSignal },
+    );
+
+    // Клавіатурне керування шкалою прогресу з чітким кроком ±5 с при step="any"
+    dom.seekbarInput.addEventListener(
+      'keydown',
+      (event) => {
+        if (dom.seekbarInput.disabled) return;
+        const duration = getDuration();
+        if (duration <= 0) return;
+
+        if (event.key === 'ArrowLeft') {
+          event.preventDefault();
+          event.stopPropagation();
+          seekBy(-5);
+        } else if (event.key === 'ArrowRight') {
+          event.preventDefault();
+          event.stopPropagation();
+          seekBy(5);
+        } else if (event.key === 'Home') {
+          event.preventDefault();
+          event.stopPropagation();
+          seekTo(0, { showOsdText: '00:00', announceText: 'Початок відео' });
+        } else if (event.key === 'End') {
+          event.preventDefault();
+          event.stopPropagation();
+          seekTo(duration, { showOsdText: formatTime(duration), announceText: 'Кінець відео' });
+        }
+      },
+      { signal: globalSignal },
+    );
+
+    // M-4: приховуємо тултіп при втраті фокусу клавіатури
+    dom.seekbarInput.addEventListener(
+      'blur',
+      () => {
+        if (!isScrubbing && !dom.seekbarWrap.matches(':hover')) {
+          hideSeekTooltip();
+        }
+      },
+      { signal: globalSignal },
+    );
+
+    const endScrubbing = () => {
+      if (!isScrubbing) return;
+      isScrubbing = false;
+      dom.seekbarWrap.dataset.scrubbing = 'false';
+      dom.playerStage.dataset.scrubbing = 'false';
+      // Знімаємо фокус після перетягування мишею/дотиком, щоб працювали Space, ↑/↓ та auto-hide
+      dom.seekbarInput.blur();
+      if (!dom.seekbarWrap.matches(':hover')) {
+        hideSeekTooltip();
+      }
+      scheduleHideControls();
+    };
+
+    window.addEventListener('pointerup', endScrubbing, { signal: globalSignal });
+    window.addEventListener('pointercancel', endScrubbing, { signal: globalSignal });
+
+    dom.seekbarWrap.addEventListener(
+      'pointermove',
+      (event) => {
+        if (dom.seekbarInput.disabled) return;
+        const { time, xPx, wrapWidth } = getTimeAtClientX(event.clientX);
+        updateSeekTooltip(time, xPx, wrapWidth);
+      },
+      { signal: globalSignal },
+    );
+
+    dom.seekbarWrap.addEventListener(
+      'pointerleave',
+      () => {
+        if (!isScrubbing) {
+          hideSeekTooltip();
+        }
+      },
+      { signal: globalSignal },
+    );
+  }
+
+  // === Події HTMLVideoElement (B-7, B-8, M-4, M-11) ===
+  function setupVideoEvents() {
+    videoEl.addEventListener(
+      'loadedmetadata',
+      () => {
+        if (Number(videoEl.dataset.loadGen) !== loadGeneration) return;
+        const current = store.getCurrentVideo();
+        if (!current) return;
+
+        const duration = getDuration();
+        isLoading = false;
+        clearWaitingTimer();
+
+        if (Number.isFinite(videoEl.duration) && videoEl.duration > 0) {
+          store.updateVideoDuration(current.id, videoEl.duration);
+          refreshPlaylistUI();
+        }
+
+        applySettingsToVideoElement();
+        enforceTextTrackModes();
+        syncActiveCues(true);
+
+        renderer.renderLoading(false);
+        renderer.renderVideoMeta(current, {
+          duration,
+          videoWidth: videoEl.videoWidth,
+          videoHeight: videoEl.videoHeight,
+        });
+        renderer.renderTimeAndSeek({
+          currentTime: videoEl.currentTime,
+          duration,
+          isLoading: false,
+          isScrubbing,
+        });
+        renderer.renderBuffered(videoEl.buffered, duration);
+        renderer.renderSeekMarkers(current, store.getBookmarks(current.id), duration);
+        renderer.renderABLoop(store.getState().abLoop, duration);
+      },
+      { signal: globalSignal },
+    );
+
+    videoEl.addEventListener(
+      'loadeddata',
+      () => {
+        if (Number(videoEl.dataset.loadGen) !== loadGeneration) return;
+        isLoading = false;
+        clearWaitingTimer();
+        renderer.renderLoading(false);
+        enforceTextTrackModes();
+        syncActiveCues(true);
+      },
+      { signal: globalSignal },
+    );
+
+    videoEl.addEventListener(
+      'canplay',
+      () => {
+        if (Number(videoEl.dataset.loadGen) !== loadGeneration) return;
+        clearWaitingTimer();
+        renderer.renderLoading(false);
+      },
+      { signal: globalSignal },
+    );
+
+    videoEl.addEventListener(
+      'waiting',
+      () => {
+        const expectedGen = loadGeneration;
+        clearWaitingTimer();
+        waitingTimer = window.setTimeout(() => {
+          if (isActiveGeneration(expectedGen)) {
+            renderer.renderLoading(true);
+          }
+          waitingTimer = null;
+        }, 200);
+      },
+      { signal: globalSignal },
+    );
+
+    videoEl.addEventListener(
+      'playing',
+      () => {
+        isLoading = false;
+        clearWaitingTimer();
+        cancelAutonext();
+        renderer.renderLoading(false);
+        renderer.renderPlayState({ paused: false, ended: false });
+        startABMonitor();
+        scheduleHideControls();
+      },
+      { signal: globalSignal },
+    );
+
+    videoEl.addEventListener(
+      'play',
+      () => {
+        cancelAutonext();
+        renderer.renderPlayState({ paused: false, ended: false });
+        startABMonitor();
+        scheduleHideControls();
+      },
+      { signal: globalSignal },
+    );
+
+    videoEl.addEventListener(
+      'pause',
+      () => {
+        stopABMonitor();
+        renderer.renderPlayState({ paused: true, ended: videoEl.ended });
+        showControls(true);
+      },
+      { signal: globalSignal },
+    );
+
+    videoEl.addEventListener(
+      'timeupdate',
+      () => {
+        const duration = getDuration();
+        const current = videoEl.currentTime || 0;
+
+        // B-7: A–B цикл спрацьовує лише під час відтворення і не перебиває скрабінг
+        const { a, b } = store.getState().abLoop;
+        if (!isScrubbing && !videoEl.paused && a !== null && b !== null && b > a) {
+          if (current >= b) {
+            videoEl.currentTime = a;
+            return;
+          }
+        }
+
+        renderer.renderTimeAndSeek({
+          currentTime: current,
+          duration,
+          isLoading,
+          isScrubbing,
+        });
+        updateActiveChapter(current);
+        syncActiveCues(false);
+      },
+      { signal: globalSignal },
+    );
+
+    videoEl.addEventListener(
+      'seeked',
+      () => {
+        syncActiveCues(true);
+        updateActiveChapter(videoEl.currentTime || 0);
+      },
+      { signal: globalSignal },
+    );
+
+    videoEl.addEventListener(
+      'progress',
+      () => {
+        renderer.renderBuffered(videoEl.buffered, getDuration());
+      },
+      { signal: globalSignal },
+    );
+
+    videoEl.addEventListener(
+      'ended',
+      () => {
+        stopABMonitor();
+        const { abLoop, settings } = store.getState();
+        if (abLoop.a !== null && abLoop.b !== null && abLoop.b > abLoop.a) {
+          videoEl.currentTime = abLoop.a;
+          safePlay();
+          return;
+        }
+
+        renderer.renderPlayState({ paused: true, ended: true });
+        showControls(true);
+
+        if (!settings.loop && settings.autonext && store.getNextVideo()) {
+          startAutonext();
+        }
+      },
+      { signal: globalSignal },
+    );
+
+    videoEl.addEventListener(
+      'error',
+      () => {
+        // B-8: не показуємо помилку на порожньому плейлисті або застарілій генерації
+        const current = store.getCurrentVideo();
+        if (!current || !videoEl.getAttribute('src') || Number(videoEl.dataset.loadGen) !== loadGeneration) {
+          return;
+        }
+
+        if (current.fallbackSrc && !retriedWithFallbackSrc) {
+          retriedWithFallbackSrc = true;
+          videoEl.src = current.fallbackSrc;
+          videoEl.load();
+          if (lastLoadAutoplay) {
+            safePlay(loadGeneration);
+          }
+          return;
+        }
+
+        if (current.sourceType === 'url' && !retriedWithoutCors && videoEl.crossOrigin) {
+          retriedWithoutCors = true;
+          videoEl.removeAttribute('crossorigin');
+          videoEl.src = current.src;
+          videoEl.load();
+          if (lastLoadAutoplay) {
+            safePlay(loadGeneration);
+          }
+          return;
+        }
+
+        isLoading = false;
+        clearWaitingTimer();
+        renderer.renderLoading(false);
+
+        const code = videoEl.error?.code;
+        let message =
+          'Не вдалося завантажити відео. Перевірте посилання, з’єднання з інтернетом або дозволи сервера.';
+        if (code === 3 || (code === 4 && current.sourceType === 'local')) {
+          message =
+            'Ваш браузер не підтримує формат або кодек цього відеофайлу. Спробуйте MP4 (H.264) або WebM.';
+        }
+        renderer.renderError(message);
+        renderer.announce(`Помилка відтворення: ${message}`);
+      },
+      { signal: globalSignal },
+    );
+
+    // Контракт TextTrack (C-2)
+    if (videoEl.textTracks && typeof videoEl.textTracks.addEventListener === 'function') {
+      videoEl.textTracks.addEventListener(
+        'change',
+        () => {
+          enforceTextTrackModes();
+        },
+        { signal: globalSignal },
+      );
+    }
+
+    // Події Picture-in-Picture (стандартні + iOS/iPadOS WebKit)
+    videoEl.addEventListener(
+      'enterpictureinpicture',
+      () => {
+        inPiP = true;
+        enforceTextTrackModes();
+        syncActiveCues(true);
+        renderer.renderPiPState({ supported: supportsPiP, active: true });
+      },
+      { signal: globalSignal },
+    );
+
+    videoEl.addEventListener(
+      'leavepictureinpicture',
+      () => {
+        inPiP = false;
+        enforceTextTrackModes();
+        syncActiveCues(true);
+        renderer.renderPiPState({ supported: supportsPiP, active: false });
+      },
+      { signal: globalSignal },
+    );
+
+    videoEl.addEventListener(
+      'webkitpresentationmodechanged',
+      () => {
+        inPiP = videoEl.webkitPresentationMode === 'picture-in-picture';
+        enforceTextTrackModes();
+        syncActiveCues(true);
+        renderer.renderPiPState({ supported: supportsPiP, active: inPiP });
+      },
+      { signal: globalSignal },
+    );
+
+    // Події системного Fullscreen на iPhone Safari (перемикання українських субтитрів у showing/hidden)
+    videoEl.addEventListener(
+      'webkitbeginfullscreen',
+      () => {
+        inWebkitFullscreen = true;
+        enforceTextTrackModes();
+        syncActiveCues(true);
+        renderer.renderFullscreenState(true);
+      },
+      { signal: globalSignal },
+    );
+
+    videoEl.addEventListener(
+      'webkitendfullscreen',
+      () => {
+        inWebkitFullscreen = false;
+        enforceTextTrackModes();
+        syncActiveCues(true);
+        renderer.renderFullscreenState(false);
+        showControls();
+      },
+      { signal: globalSignal },
+    );
+
+    // M-11: розводимо touch-тап (показ прихованого HUD) та click / dblclick на десктопі
+    videoEl.addEventListener(
+      'pointerdown',
+      (event) => {
+        lastPointerType = event.pointerType || 'mouse';
+        suppressTouchPlayClick =
+          lastPointerType === 'touch' && dom.playerStage.dataset.controlsHidden === 'true';
+      },
+      { signal: globalSignal },
+    );
+
+    videoEl.addEventListener(
+      'pointercancel',
+      () => {
+        suppressTouchPlayClick = false;
+      },
+      { signal: globalSignal },
+    );
+
+    videoEl.addEventListener(
+      'click',
+      () => {
+        if (suppressTouchPlayClick) {
+          suppressTouchPlayClick = false;
+          showControls();
+          return;
+        }
+        if (clickPlayTimer) {
+          clearTimeout(clickPlayTimer);
+          clickPlayTimer = null;
+        }
+        clickPlayTimer = window.setTimeout(() => {
+          clickPlayTimer = null;
+          togglePlay();
+        }, 180);
+      },
+      { signal: globalSignal },
+    );
+
+    videoEl.addEventListener(
+      'dblclick',
+      () => {
+        suppressTouchPlayClick = false;
+        if (clickPlayTimer) {
+          clearTimeout(clickPlayTimer);
+          clickPlayTimer = null;
+        }
+        toggleFullscreen();
+      },
+      { signal: globalSignal },
+    );
+  }
+
+  // === Гарячі клавіші (event.code — EN + UA ЙЦУКЕН, B-2, M-3, L-3, L-8) ===
+  function setupKeyboardShortcuts() {
+    document.addEventListener(
+      'keydown',
+      (event) => {
+        const target = event.target instanceof Element ? event.target : null;
+        const openDialog = document.querySelector('dialog[open]');
+
+        const decision = classifyShortcutEvent(event, {
+          targetTag: target ? target.tagName : '',
+          targetInputType: target instanceof HTMLInputElement ? target.type : '',
+          targetIsContentEditable: target instanceof HTMLElement ? target.isContentEditable : false,
+          targetIsInteractive: target ? Boolean(target.closest('button, a, [role="tab"]')) : false,
+          hasOpenDialog: Boolean(openDialog),
+          isShortcutsDialogOpen: openDialog === dom.shortcutsDialog,
+          isSettingsPopoverOpen: isSettingsOpen(),
+          supportsNativePopover,
+        });
+
+        if (decision === 'ignore') return;
+
+        if (decision === 'close-shortcuts') {
+          event.preventDefault();
+          dom.shortcutsDialog.close();
+          return;
+        }
+
+        if (decision === 'close-popover-fallback') {
+          event.preventDefault();
+          closeSettingsPopover({ restoreFocus: true });
+          return;
+        }
+
+        const isHelpCombo =
+          event.key === '?' || (event.shiftKey && event.code === 'Slash');
+        if (isHelpCombo) {
+          event.preventDefault();
+          dom.shortcutsDialog.showModal();
+          return;
+        }
+
+        const { code, shiftKey } = event;
+
+        if (!shiftKey) {
+          switch (code) {
+            case 'Space':
+            case 'KeyK':
+              event.preventDefault();
+              togglePlay();
+              return;
+            case 'ArrowLeft':
+              event.preventDefault();
+              seekBy(-5);
+              return;
+            case 'ArrowRight':
+              event.preventDefault();
+              seekBy(5);
+              return;
+            case 'KeyJ':
+              event.preventDefault();
+              seekBy(-10);
+              return;
+            case 'KeyL':
+              event.preventDefault();
+              seekBy(10);
+              return;
+            case 'Comma':
+              event.preventDefault();
+              stepFrame(-1);
+              return;
+            case 'Period':
+              event.preventDefault();
+              stepFrame(1);
+              return;
+            case 'ArrowUp': {
+              event.preventDefault();
+              const { settings } = store.getState();
+              const basePct = settings.muted ? 0 : Math.round(settings.volume * 100);
+              setVolumePct(basePct + 5, { showOsd: true });
+              return;
+            }
+            case 'ArrowDown': {
+              event.preventDefault();
+              const { settings } = store.getState();
+              const basePct = settings.muted ? 0 : Math.round(settings.volume * 100);
+              setVolumePct(basePct - 5, { showOsd: true });
+              return;
+            }
+            case 'KeyM':
+              event.preventDefault();
+              toggleMute({ showOsd: true });
+              return;
+            case 'KeyC':
+              event.preventDefault();
+              handleCcButton();
+              return;
+            case 'KeyF':
+              event.preventDefault();
+              toggleFullscreen();
+              return;
+            case 'KeyT':
+              event.preventDefault();
+              toggleTheater();
+              return;
+            case 'KeyP':
+              event.preventDefault();
+              togglePiP();
+              return;
+            case 'BracketLeft':
+            case 'KeyA':
+              event.preventDefault();
+              handleSetPointA();
+              return;
+            case 'BracketRight':
+            case 'KeyB':
+              event.preventDefault();
+              handleSetPointB();
+              return;
+            case 'Backslash':
+              event.preventDefault();
+              handleResetAB();
+              return;
+            case 'KeyD':
+              event.preventDefault();
+              addBookmarkAtCurrent('', { fromQuickButton: false });
+              return;
+            case 'KeyS':
+              event.preventDefault();
+              captureSnapshot();
+              return;
+            default:
+              break;
+          }
+
+          if (/^Digit[0-9]$/.test(code)) {
+            const digit = Number(code.slice(5));
+            const duration = getDuration();
+            if (duration > 0) {
+              event.preventDefault();
+              const targetTime = (digit / 10) * duration;
+              seekTo(targetTime, {
+                showOsdText: `${digit * 10}%`,
+                announceText: `Перехід до ${digit * 10} відсотків, ${formatTime(targetTime)}`,
+              });
+            }
+          }
+          return;
+        }
+
+        switch (code) {
+          case 'Comma':
+            event.preventDefault();
+            stepPlaybackRate(-1);
+            return;
+          case 'Period':
+            event.preventDefault();
+            stepPlaybackRate(1);
+            return;
+          case 'KeyP':
+            event.preventDefault();
+            if (store.selectPrev()) {
+              refreshPlaylistUI();
+              loadCurrentVideo({ autoplay: true });
+            }
+            return;
+          case 'KeyN':
+            event.preventDefault();
+            if (store.selectNext()) {
+              refreshPlaylistUI();
+              loadCurrentVideo({ autoplay: true });
+            }
+            return;
+          case 'KeyA':
+            event.preventDefault();
+            handleResetAB();
+            return;
+          default:
+            break;
+        }
+      },
+      { signal: globalSignal },
+    );
+  }
+
+  // === Прив’язка елементів інтерфейсу ===
+  function setupUiBindings() {
+    dom.btnOpenFile.addEventListener('click', () => dom.fileVideoInput.click(), { signal: globalSignal });
+    dom.btnAddSubtitles.addEventListener('click', () => dom.fileSubtitleInput.click(), { signal: globalSignal });
+    dom.btnSettingsAddSub.addEventListener(
+      'click',
+      () => {
+        closeSettingsPopover();
+        dom.fileSubtitleInput.click();
+      },
+      { signal: globalSignal },
+    );
+
+    dom.fileVideoInput.addEventListener(
+      'change',
+      async () => {
+        await handleDroppedOrSelectedFiles(dom.fileVideoInput.files);
+        dom.fileVideoInput.value = '';
+      },
+      { signal: globalSignal },
+    );
+
+    dom.fileSubtitleInput.addEventListener(
+      'change',
+      async () => {
+        await handleDroppedOrSelectedFiles(dom.fileSubtitleInput.files);
+        dom.fileSubtitleInput.value = '';
+      },
+      { signal: globalSignal },
+    );
+
+    const clearUrlValidationState = () => {
+      dom.urlFormError.hidden = true;
+      dom.urlFormError.textContent = '';
+      dom.inputVideoUrl.removeAttribute('aria-invalid');
+      dom.inputVideoUrl.removeAttribute('aria-describedby');
+    };
+
+    dom.btnOpenUrl.addEventListener(
+      'click',
+      () => {
+        clearUrlValidationState();
+        dom.inputVideoUrl.value = '';
+        dom.inputVideoTitle.value = '';
+        dom.urlDialog.showModal();
+      },
+      { signal: globalSignal },
+    );
+
+    dom.inputVideoUrl.addEventListener('input', clearUrlValidationState, { signal: globalSignal });
+    dom.urlDialog.addEventListener('close', clearUrlValidationState, { signal: globalSignal });
+
+    dom.btnCloseUrlDialog.addEventListener('click', () => dom.urlDialog.close(), { signal: globalSignal });
+    dom.btnCancelUrlDialog.addEventListener('click', () => dom.urlDialog.close(), { signal: globalSignal });
+
+    dom.urlForm.addEventListener(
+      'submit',
+      (event) => {
+        event.preventDefault();
+        const validation = validateVideoUrl(dom.inputVideoUrl.value);
+        if (!validation.valid) {
+          dom.urlFormError.textContent = validation.errorMessage;
+          dom.urlFormError.hidden = false;
+          dom.inputVideoUrl.setAttribute('aria-invalid', 'true');
+          dom.inputVideoUrl.setAttribute('aria-describedby', 'url-form-error');
+          dom.inputVideoUrl.focus();
+          return;
+        }
+
+        clearUrlValidationState();
+        const title = dom.inputVideoTitle.value.trim() || deriveTitleFromUrl(validation.url);
+        const added = store.addUrlVideo({ url: validation.url, title });
+        if (!added) return;
+        dom.urlDialog.close();
+        refreshPlaylistUI();
+        loadCurrentVideo({ autoplay: true });
+        renderer.announce(`Відкрито відео за посиланням: ${title}`);
+      },
+      { signal: globalSignal },
+    );
+
+    dom.btnShortcuts.addEventListener('click', () => dom.shortcutsDialog.showModal(), { signal: globalSignal });
+    dom.btnCloseShortcuts.addEventListener('click', () => dom.shortcutsDialog.close(), { signal: globalSignal });
+    dom.btnOkShortcuts.addEventListener('click', () => dom.shortcutsDialog.close(), { signal: globalSignal });
+
+    setupDialogBackdropFallback(dom.urlDialog);
+    setupDialogBackdropFallback(dom.shortcutsDialog);
+
+    // Контроли HUD (клік мишею знімає фокус з кнопки, зберігаючи Tab-навігацію з клавіатури)
+    dom.btnPlay.addEventListener(
+      'click',
+      (event) => {
+        togglePlay();
+        blurOnMouseClick(event);
+      },
+      { signal: globalSignal },
+    );
+    dom.bigPlayBtn.addEventListener(
+      'click',
+      (event) => {
+        togglePlay();
+        blurOnMouseClick(event);
+      },
+      { signal: globalSignal },
+    );
+
+    dom.btnPrev.addEventListener(
+      'click',
+      (event) => {
+        if (store.selectPrev()) {
+          refreshPlaylistUI();
+          loadCurrentVideo({ autoplay: true });
+        }
+        blurOnMouseClick(event);
+      },
+      { signal: globalSignal },
+    );
+    dom.btnNext.addEventListener(
+      'click',
+      (event) => {
+        if (store.selectNext()) {
+          refreshPlaylistUI();
+          loadCurrentVideo({ autoplay: true });
+        }
+        blurOnMouseClick(event);
+      },
+      { signal: globalSignal },
+    );
+    dom.btnMobilePrev.addEventListener(
+      'click',
+      () => {
+        if (store.selectPrev()) {
+          closeSettingsPopover();
+          refreshPlaylistUI();
+          loadCurrentVideo({ autoplay: true });
+        }
+      },
+      { signal: globalSignal },
+    );
+    dom.btnMobileNext.addEventListener(
+      'click',
+      () => {
+        if (store.selectNext()) {
+          closeSettingsPopover();
+          refreshPlaylistUI();
+          loadCurrentVideo({ autoplay: true });
+        }
+      },
+      { signal: globalSignal },
+    );
+
+    dom.btnMute.addEventListener(
+      'click',
+      (event) => {
+        toggleMute({ showOsd: true });
+        blurOnMouseClick(event);
+      },
+      { signal: globalSignal },
+    );
+    dom.volumeRange.addEventListener(
+      'input',
+      () => {
+        setVolumePct(Number(dom.volumeRange.value), { showOsd: false });
+      },
+      { signal: globalSignal },
+    );
+    dom.volumeRange.addEventListener(
+      'pointerup',
+      () => {
+        dom.volumeRange.blur();
+        scheduleHideControls();
+      },
+      { signal: globalSignal },
+    );
+    dom.volumeRangeMobile.addEventListener(
+      'input',
+      () => {
+        setVolumePct(Number(dom.volumeRangeMobile.value), { showOsd: false });
+      },
+      { signal: globalSignal },
+    );
+
+    dom.btnCc.addEventListener(
+      'click',
+      (event) => {
+        handleCcButton();
+        blurOnMouseClick(event);
+      },
+      { signal: globalSignal },
+    );
+    dom.btnSnapshot.addEventListener(
+      'click',
+      (event) => {
+        captureSnapshot();
+        blurOnMouseClick(event);
+      },
+      { signal: globalSignal },
+    );
+    dom.btnMobileSnapshot.addEventListener(
+      'click',
+      () => {
+        closeSettingsPopover();
+        captureSnapshot();
+      },
+      { signal: globalSignal },
+    );
+
+    dom.btnPip.addEventListener(
+      'click',
+      (event) => {
+        togglePiP();
+        blurOnMouseClick(event);
+      },
+      { signal: globalSignal },
+    );
+    dom.btnMobilePip.addEventListener(
+      'click',
+      () => {
+        closeSettingsPopover();
+        togglePiP();
+      },
+      { signal: globalSignal },
+    );
+
+    dom.btnTheater.addEventListener(
+      'click',
+      (event) => {
+        toggleTheater();
+        blurOnMouseClick(event);
+      },
+      { signal: globalSignal },
+    );
+    dom.btnFullscreen.addEventListener(
+      'click',
+      (event) => {
+        toggleFullscreen();
+        blurOnMouseClick(event);
+      },
+      { signal: globalSignal },
+    );
+
+    dom.hudSpeedBadge.addEventListener(
+      'click',
+      (event) => {
+        setPlaybackRate(1, { showOsd: true });
+        blurOnMouseClick(event);
+      },
+      { signal: globalSignal },
+    );
+    dom.btnHudAbClear.addEventListener(
+      'click',
+      (event) => {
+        handleResetAB();
+        blurOnMouseClick(event);
+      },
+      { signal: globalSignal },
+    );
+
+    // Картка автопереходу та екран помилки
+    dom.btnAutonextNow.addEventListener(
+      'click',
+      () => {
+        cancelAutonext();
+        if (store.selectNext()) {
+          refreshPlaylistUI();
+          loadCurrentVideo({ autoplay: true });
+        }
+      },
+      { signal: globalSignal },
+    );
+
+    dom.btnAutonextCancel.addEventListener(
+      'click',
+      () => {
+        cancelAutonext();
+        renderer.renderPlayState({ paused: true, ended: true });
+      },
+      { signal: globalSignal },
+    );
+
+    dom.btnErrorRetry.addEventListener('click', () => loadCurrentVideo({ autoplay: true }), {
+      signal: globalSignal,
+    });
+    dom.btnErrorOpenFile.addEventListener('click', () => dom.fileVideoInput.click(), {
+      signal: globalSignal,
+    });
+
+    // Кнопка закриття всередині #settings-popover
+    dom.btnCloseSettings?.addEventListener(
+      'click',
+      () => closeSettingsPopover({ restoreFocus: true }),
+      { signal: globalSignal },
+    );
+
+    // Поповер налаштувань (нативний + фолбек + гарантований автофокус із клавіатури через rAF)
+    dom.btnSettings.addEventListener(
+      'keydown',
+      (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          settingsKeyboardTrigger = true;
+        }
+      },
+      { signal: globalSignal },
+    );
+
+    const focusFirstInSettings = () => {
+      window.requestAnimationFrame(() => {
+        if (!isSettingsOpen()) return;
+        const firstInteractive =
+          dom.settingsPopover.querySelector('input:checked, button, input') ||
+          dom.btnCloseSettings;
+        firstInteractive?.focus();
+      });
+    };
+
+    if (supportsNativePopover) {
+      dom.settingsPopover.addEventListener(
+        'toggle',
+        (event) => {
+          const isOpen = event.newState === 'open';
+          const openedByKeyboard = settingsKeyboardTrigger || dom.btnSettings.matches(':focus-visible');
+          settingsKeyboardTrigger = false;
+          dom.btnSettings.setAttribute('aria-expanded', String(isOpen));
+          if (isOpen) {
+            positionSettingsPopoverFallback();
+            showControls(true);
+            if (openedByKeyboard) {
+              focusFirstInSettings();
+            }
+          } else {
+            scheduleHideControls();
+            if (
+              document.activeElement === document.body ||
+              dom.settingsPopover.contains(document.activeElement)
+            ) {
+              dom.btnSettings.focus();
+            }
+          }
+        },
+        { signal: globalSignal },
+      );
+    } else {
+      dom.btnSettings.removeAttribute('popovertarget');
+      dom.btnSettings.addEventListener(
+        'click',
+        (event) => {
+          event.stopPropagation();
+          toggleSettingsPopoverFallback();
+        },
+        { signal: globalSignal },
+      );
+      document.addEventListener(
+        'click',
+        (event) => {
+          if (
+            isSettingsOpen() &&
+            !dom.settingsPopover.contains(event.target) &&
+            !dom.btnSettings.contains(event.target)
+          ) {
+            closeSettingsPopover({ restoreFocus: false });
+          }
+        },
+        { signal: globalSignal },
+      );
+    }
+
+    window.addEventListener(
+      'resize',
+      () => {
+        if (isSettingsOpen()) {
+          positionSettingsPopoverFallback();
+        }
+      },
+      { signal: globalSignal },
+    );
+
+    // Елементи всередині #settings-popover
+    dom.settingsSpeedGroup.addEventListener(
+      'change',
+      (event) => {
+        const target = /** @type {HTMLInputElement} */ (event.target);
+        if (target && target.name === 'playback-rate') {
+          setPlaybackRate(Number(target.value), { showOsd: true });
+        }
+      },
+      { signal: globalSignal },
+    );
+
+    dom.settingsPopover.addEventListener(
+      'change',
+      (event) => {
+        const target = /** @type {HTMLInputElement} */ (event.target);
+        if (!target) return;
+
+        if (target.name === 'subtitle-size') {
+          store.updateSettings({ subtitleSize: target.value });
+          syncActiveCues(true);
+          dom.subtitleLayer.dataset.subSize = target.value;
+        } else if (target.name === 'subtitle-bg') {
+          store.updateSettings({ subtitleBg: target.value });
+          syncActiveCues(true);
+          dom.subtitleLayer.dataset.subBg = target.value;
+        } else if (target.name === 'theme-mode') {
+          const nextTheme = store.setTheme(target.value);
+          applyTheme(nextTheme, { announce: true });
+        }
+      },
+      { signal: globalSignal },
+    );
+
+    dom.chkLoop.addEventListener(
+      'change',
+      () => {
+        const loop = dom.chkLoop.checked;
+        store.updateSettings({ loop });
+        applySettingsToVideoElement();
+        renderer.showOsd(loop ? 'Повтор увімкнено' : 'Повтор вимкнено');
+        renderer.announce(
+          loop ? 'Повтор поточного відео увімкнено' : 'Повтор поточного відео вимкнено',
+        );
+      },
+      { signal: globalSignal },
+    );
+
+    dom.btnSetA.addEventListener('click', handleSetPointA, { signal: globalSignal });
+    dom.btnSetB.addEventListener('click', handleSetPointB, { signal: globalSignal });
+    dom.btnResetAb.addEventListener('click', handleResetAB, { signal: globalSignal });
+
+    // Закладки та автоперехід у боковій панелі
+    dom.btnQuickBookmark.addEventListener(
+      'click',
+      () => {
+        addBookmarkAtCurrent('', { fromQuickButton: true });
+      },
+      { signal: globalSignal },
+    );
+
+    dom.bookmarkForm.addEventListener(
+      'submit',
+      (event) => {
+        event.preventDefault();
+        addBookmarkAtCurrent(dom.bookmarkNoteInput.value, { fromQuickButton: false });
+        dom.bookmarkNoteInput.value = '';
+      },
+      { signal: globalSignal },
+    );
+
+    dom.chkAutonext.addEventListener(
+      'change',
+      () => {
+        store.updateSettings({ autonext: dom.chkAutonext.checked });
+      },
+      { signal: globalSignal },
+    );
+
+    // Події активності для HUD Auto-Hide (hover + :focus-visible)
+    dom.playerStage.addEventListener('pointermove', () => showControls(), { signal: globalSignal });
+    dom.playerStage.addEventListener('pointerdown', () => showControls(), { signal: globalSignal });
+    dom.playerStage.addEventListener('pointerleave', () => scheduleHideControls(), { signal: globalSignal });
+    dom.hudTop.addEventListener('pointerenter', () => showControls(true), { signal: globalSignal });
+    dom.hudBottom.addEventListener('pointerenter', () => showControls(true), { signal: globalSignal });
+    dom.hudTop.addEventListener('pointerleave', () => scheduleHideControls(), { signal: globalSignal });
+    dom.hudBottom.addEventListener('pointerleave', () => scheduleHideControls(), { signal: globalSignal });
+    dom.hudTop.addEventListener(
+      'focusin',
+      () => {
+        if (hasKeyboardFocusInHud()) showControls(true);
+      },
+      { signal: globalSignal },
+    );
+    dom.hudBottom.addEventListener(
+      'focusin',
+      () => {
+        if (hasKeyboardFocusInHud()) showControls(true);
+      },
+      { signal: globalSignal },
+    );
+
+    const handleHudFocusOut = (event) => {
+      const next = event.relatedTarget;
+      if (!dom.hudTop.contains(next) && !dom.hudBottom.contains(next)) {
+        queueMicrotask(() => scheduleHideControls());
+      }
+    };
+    dom.hudTop.addEventListener('focusout', handleHudFocusOut, { signal: globalSignal });
+    dom.hudBottom.addEventListener('focusout', handleHudFocusOut, { signal: globalSignal });
+
+    // Fullscreen change
+    document.addEventListener(
+      'fullscreenchange',
+      () => {
+        const isFs = document.fullscreenElement === dom.playerStage;
+        renderer.renderFullscreenState(isFs);
+        showControls();
+      },
+      { signal: globalSignal },
+    );
+
+    // Синхронізація теми між вкладками та при зміні ОС (НЕ видаляє збережений вибір!)
+    window.addEventListener(
+      'storage',
+      (event) => {
+        if (event.key !== STORAGE_KEYS.THEME) return;
+        const val = event.newValue === 'light' || event.newValue === 'dark' ? event.newValue : 'system';
+        store.getState().settings.theme = val;
+        applyTheme(val, { announce: false });
+      },
+      { signal: globalSignal },
+    );
+
+    mediaDarkQuery?.addEventListener(
+      'change',
+      () => {
+        renderer.renderTheme(store.getState().settings.theme, Boolean(mediaDarkQuery.matches));
+      },
+      { signal: globalSignal },
+    );
+
+    // Drag & Drop файлів
+    const hasFiles = (event) =>
+      Array.from(event.dataTransfer?.types || []).includes('Files');
+
+    document.addEventListener(
+      'dragenter',
+      (event) => {
+        if (!hasFiles(event)) return;
+        event.preventDefault();
+        dragDepth += 1;
+        dom.dropOverlay.hidden = false;
+      },
+      { signal: globalSignal },
+    );
+
+    document.addEventListener(
+      'dragover',
+      (event) => {
+        if (!hasFiles(event)) return;
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+      },
+      { signal: globalSignal },
+    );
+
+    document.addEventListener(
+      'dragleave',
+      (event) => {
+        if (!hasFiles(event)) return;
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0) {
+          dom.dropOverlay.hidden = true;
+        }
+      },
+      { signal: globalSignal },
+    );
+
+    document.addEventListener(
+      'drop',
+      async (event) => {
+        if (!hasFiles(event)) return;
+        event.preventDefault();
+        dragDepth = 0;
+        dom.dropOverlay.hidden = true;
+        await handleDroppedOrSelectedFiles(event.dataTransfer?.files);
+      },
+      { signal: globalSignal },
+    );
+
+    window.addEventListener(
+      'pagehide',
+      () => {
+        store.cleanupAllObjectUrls();
+      },
+      { signal: globalSignal },
+    );
+  }
+
+  // === Ініціалізація та очищення (L-6) ===
+  function init() {
+    const state = store.getState();
+    applyTheme(state.settings.theme, { announce: false });
+    renderer.renderVolume(state.settings);
+    renderer.renderSpeed(state.settings.playbackRate);
+    renderer.renderLoop(state.settings.loop);
+    renderer.renderPiPState({ supported: supportsPiP, active: false });
+    renderer.renderTheaterState(false);
+    renderer.renderFullscreenState(false);
+
+    setupTabs();
+    setupSeekbar();
+    setupVideoEvents();
+    setupUiBindings();
+    setupKeyboardShortcuts();
+
+    refreshPlaylistUI();
+    loadCurrentVideo({ autoplay: false });
+  }
+
+  function destroy() {
+    controllerAbort.abort();
+    tracksAbortController?.abort();
+    stopABMonitor();
+    cancelAutonext();
+    clearWaitingTimer();
+    if (hideHudTimer) clearTimeout(hideHudTimer);
+    if (highlightBookmarkTimer) clearTimeout(highlightBookmarkTimer);
+    if (clickPlayTimer) clearTimeout(clickPlayTimer);
+    store.cleanupAllObjectUrls();
+  }
+
+  return {
+    init,
+    destroy,
+    loadCurrentVideo,
+    togglePlay,
+  };
+}

@@ -1,0 +1,266 @@
+/* ==========================================================================
+   Дизайн-токени «Видиво» (Світла: Теплий алебастр / Темна: Теплий антрацит)
+   WCAG 2.1 AA, Modern Web Guidance: color-scheme + light-dark() + fallback
+   ========================================================================== */
+
+:root {
+  color-scheme: light dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]),
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]),
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+:root {
+  /* Поверхні */
+  --bg-canvas:        light-dark(#F6F4EF, #111315);
+  --bg-surface:       light-dark(#FFFFFF, #181B1F);
+  --bg-surface-2:     light-dark(#ECEAE3, #21252B);
+  --bg-surface-3:     light-dark(#E0DDD4, #2A3038);
+
+  /* Межі та роздільники */
+  --border-subtle:    light-dark(#DDD9CE, #2E343D);
+  --border-strong:    light-dark(#707782, #717B8B);
+
+  /* Типографіка */
+  --text-primary:     light-dark(#16191D, #F3F2EE);
+  --text-secondary:   light-dark(#4A515C, #B4B9C2);
+  --text-muted:       light-dark(#525A66, #929AA6);
+
+  /* Основний акцент — Кобальт */
+  --accent-primary:     light-dark(#1B52BD, #69A3FF);
+  --accent-fill:        light-dark(#1B52BD, #1E54C7);
+  --accent-fill-hover:  light-dark(#15439E, #2563EB);
+  --accent-on-fill:     #FFFFFF;
+  --accent-tint:        light-dark(#EBF2FC, #192436);
+
+  /* Додатковий акцент — Бурштин */
+  --amber-text:       light-dark(#945600, #EAB348);
+  --amber-fill:       light-dark(#945600, #EAB348);
+  --amber-on-fill:    light-dark(#FFFFFF, #111315);
+  --amber-tint:       light-dark(#FDF3E1, #2D2414);
+
+  /* Семантичні стани */
+  --danger-text:      light-dark(#B91C1C, #F87171);
+  --danger-tint:      light-dark(#FEECEC, #331B1D);
+  --danger-on-tint:   light-dark(#991B1B, #FCA5A5);
+  --success-text:     light-dark(#156D3B, #4ADE80);
+  --success-tint:     light-dark(#E9F8EF, #142B1E);
+
+  /* Фокус-кільця */
+  --focus-ring:       light-dark(#1B52BD, #69A3FF);
+  --focus-ring-hud:   #F0B94D;
+  --focus-width:      2px;
+  --focus-offset:     2px;
+
+  /* === Відеосцена, HUD і #settings-popover (ЗАВЖДИ ТЕМНІ В ОБОХ ТЕМАХ) === */
+  --stage-bg:             #0B0D10;
+  --hud-surface:          rgb(20 23 28 / 0.96);
+  --hud-surface-2:        rgb(32 37 45 / 0.96);
+  --hud-surface-hover:    rgb(255 255 255 / 0.14);
+  --hud-surface-active:   rgb(255 255 255 / 0.22);
+  --hud-border:           rgb(255 255 255 / 0.18);
+  --hud-badge-bg:         rgb(17 19 21 / 0.92);
+  --hud-text:             #F7F6F2;
+  --hud-text-muted:       #D2D7E0;
+  --hud-accent-progress:  #8BC1FF;
+  --hud-accent-amber:     #F0B94D;
+  --hud-track-bg:         #3B4250;
+  --hud-track-buffered:   #6D7788;
+  --hud-grad-top:         linear-gradient(
+                            to bottom,
+                            rgb(11 13 16 / 0.90) 0%,
+                            rgb(11 13 16 / 0.74) 55%,
+                            transparent 100%
+                          );
+  --hud-grad-bottom:      linear-gradient(
+                            to top,
+                            rgb(11 13 16 / 0.94) 0%,
+                            rgb(11 13 16 / 0.88) 62%,
+                            rgb(11 13 16 / 0.48) 84%,
+                            transparent 100%
+                          );
+
+  /* === Системний шрифтовий стек (0 зовнішніх запитів, бездоганна кирилиця) === */
+  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', Ubuntu, Cantarell, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, 'SFMono-Regular', 'Cascadia Mono', 'Segoe UI Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+
+  --text-xs:   0.75rem;
+  --text-sm:   0.875rem;
+  --text-base: 1rem;
+  --text-lg:   1.125rem;
+  --text-xl:   1.25rem;
+
+  /* === Інтервали та геометрія === */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+
+  --radius-sm:   6px;
+  --radius-md:   10px;
+  --radius-lg:   14px;
+  --radius-pill: 999px;
+
+  --hit-desktop: 40px;
+  --hit-mobile:  44px;
+
+  /* === Позиція субтитрів === */
+  --subtitle-offset-hud:  108px;
+  --subtitle-offset-idle: 24px;
+
+  /* === Шари z-index === */
+  --z-video:        1;
+  --z-subtitles:    10;
+  --z-stage-center: 15;
+  --z-hud:          20;
+  --z-autonext:     25;
+  --z-drop-overlay: 30;
+  --z-stage-error:  35;
+  --z-toast:        50;
+
+  /* === Тіні === */
+  --shadow-popover: 0 14px 36px rgb(0 0 0 / 0.44), 0 2px 8px rgb(0 0 0 / 0.24);
+  --shadow-dialog:  0 24px 56px rgb(0 0 0 / 0.36);
+  --shadow-toast:   0 10px 28px rgb(0 0 0 / 0.32);
+
+  /* === Анімація === */
+  --ease-out:   cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast:   140ms;
+  --dur-normal: 220ms;
+}
+
+/* === Фолбек для браузерів без підтримки light-dark() === */
+@supports not (color: light-dark(white, black)) {
+  :root {
+    --bg-canvas:        #F6F4EF;
+    --bg-surface:       #FFFFFF;
+    --bg-surface-2:     #ECEAE3;
+    --bg-surface-3:     #E0DDD4;
+    --border-subtle:    #DDD9CE;
+    --border-strong:    #707782;
+    --text-primary:     #16191D;
+    --text-secondary:   #4A515C;
+    --text-muted:       #525A66;
+    --accent-primary:   #1B52BD;
+    --accent-fill:      #1B52BD;
+    --accent-fill-hover:#15439E;
+    --accent-tint:      #EBF2FC;
+    --amber-text:       #945600;
+    --amber-fill:       #945600;
+    --amber-on-fill:    #FFFFFF;
+    --amber-tint:       #FDF3E1;
+    --danger-text:      #B91C1C;
+    --danger-tint:      #FEECEC;
+    --danger-on-tint:   #991B1B;
+    --success-text:     #156D3B;
+    --success-tint:     #E9F8EF;
+    --focus-ring:       #1B52BD;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg-canvas:        #111315;
+      --bg-surface:       #181B1F;
+      --bg-surface-2:     #21252B;
+      --bg-surface-3:     #2A3038;
+      --border-subtle:    #2E343D;
+      --border-strong:    #717B8B;
+      --text-primary:     #F3F2EE;
+      --text-secondary:   #B4B9C2;
+      --text-muted:       #929AA6;
+      --accent-primary:   #69A3FF;
+      --accent-fill:      #1E54C7;
+      --accent-fill-hover:#2563EB;
+      --accent-tint:      #192436;
+      --amber-text:       #EAB348;
+      --amber-fill:       #EAB348;
+      --amber-on-fill:    #111315;
+      --amber-tint:       #2D2414;
+      --danger-text:      #F87171;
+      --danger-tint:      #331B1D;
+      --danger-on-tint:   #FCA5A5;
+      --success-text:     #4ADE80;
+      --success-tint:     #142B1E;
+      --focus-ring:       #69A3FF;
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --bg-canvas:        #111315;
+    --bg-surface:       #181B1F;
+    --bg-surface-2:     #21252B;
+    --bg-surface-3:     #2A3038;
+    --border-subtle:    #2E343D;
+    --border-strong:    #717B8B;
+    --text-primary:     #F3F2EE;
+    --text-secondary:   #B4B9C2;
+    --text-muted:       #929AA6;
+    --accent-primary:   #69A3FF;
+    --accent-fill:      #1E54C7;
+    --accent-fill-hover:#2563EB;
+    --accent-tint:      #192436;
+    --amber-text:       #EAB348;
+    --amber-fill:       #EAB348;
+    --amber-on-fill:    #111315;
+    --amber-tint:       #2D2414;
+    --danger-text:      #F87171;
+    --danger-tint:      #331B1D;
+    --danger-on-tint:   #FCA5A5;
+    --success-text:     #4ADE80;
+    --success-tint:     #142B1E;
+    --focus-ring:       #69A3FF;
+  }
+}
+
+/* === Єдине фокус-кільце (WCAG 2.1 AA) === */
+:where(a, button, input, [tabindex="0"]):focus-visible,
+.player-stage:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.player-stage :where(button, input, [tabindex="0"]):focus-visible,
+#settings-popover :where(button, input, [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--focus-ring-hud);
+  outline-offset: 2px;
+}
+
+/* === Зменшений рух === */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  .big-play-btn:hover,
+  .btn-settings[aria-expanded="true"] svg {
+    transform: none !important;
+  }
+}
+
+/* === Висока контрастність ОС (Forced Colors Mode) === */
+@media (forced-colors: active) {
+  :where(a, button, input, [tabindex="0"]):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+  .seekbar-track-bg,
+  .side-panel,
+  #settings-popover,
+  dialog,
+  .toast {
+    border: 1px solid CanvasText;
+  }
+}

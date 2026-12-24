@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Vydyvo" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/vydyvo_bg</item>
+        <item name="android:colorBackground">@color/vydyvo_bg</item>
+        <item name="android:statusBarColor">@color/vydyvo_bg</item>
+        <item name="android:navigationBarColor">@color/vydyvo_bg</item>
+        <item name="colorPrimary">@color/vydyvo_surface</item>
+        <item name="colorPrimaryDark">@color/vydyvo_bg</item>
+        <item name="colorAccent">@color/vydyvo_accent</item>
+    </style>
+</resources>

@@ -1,0 +1,164 @@
+name: Мультиплатформна збірка та реліз (Android, Linux, Windows, iOS/iPadOS)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test-web:
+    name: Перевірка веб-ядра (Unit + Syntax)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm run check
+      - run: npm test
+
+  build-desktop-go:
+    name: Десктопні бінарники (Linux & Windows Go)
+    needs: test-web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - name: Синхронізувати веб-асети
+        run: node scripts/sync-web-assets.mjs platforms/desktop-go/web --no-webm
+      - name: Скомпілювати Linux і Windows бінарники
+        working-directory: platforms/desktop-go
+        run: |
+          mkdir -p ../../release-artifacts
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "-s -w" -o ../../release-artifacts/vydyvo-linux-amd64 .
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags "-s -w" -o ../../release-artifacts/vydyvo-linux-arm64 .
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags "-H=windowsgui -s -w" -o ../../release-artifacts/vydyvo-windows-amd64.exe .
+          CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -ldflags "-H=windowsgui -s -w" -o ../../release-artifacts/vydyvo-windows-arm64.exe .
+          chmod +x ../../release-artifacts/vydyvo-linux-amd64
+          ../../release-artifacts/vydyvo-linux-amd64 --headless-check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-go-binaries
+          path: release-artifacts/*
+
+  build-electron-linux:
+    name: Electron Linux (.AppImage & .deb)
+    needs: test-web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Встановити залежності та зібрати Linux AppImage/deb
+        working-directory: platforms/desktop-electron
+        run: |
+          npm install
+          npm run build:linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: electron-linux
+          path: |
+            platforms/desktop-electron/dist/*.AppImage
+            platforms/desktop-electron/dist/*.deb
+
+  build-electron-windows:
+    name: Electron Windows (.exe інсталятор і портативна версія)
+    needs: test-web
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Встановити залежності та зібрати Windows .exe
+        working-directory: platforms/desktop-electron
+        run: |
+          npm install
+          npm run build:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: electron-windows
+          path: platforms/desktop-electron/dist/*.exe
+
+  build-android:
+    name: Android (.apk)
+    needs: test-web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Зібрати Android APK
+        working-directory: platforms/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../../vydyvo-android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: vydyvo-android.apk
+
+  build-ios-ipad:
+    name: iOS & iPadOS (iPhone 11+, unsigned .ipa)
+    needs: test-web
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Встановити XcodeGen
+        run: brew install xcodegen
+      - name: Підготувати веб-асети та згенерувати Xcode-проєкт
+        run: |
+          node scripts/sync-web-assets.mjs platforms/ios/Vydyvo/www --no-webm
+          cd platforms/ios && xcodegen generate
+      - name: Зібрати непідписаний .ipa для iPhone 11 та iPad (AltStore / Sideloadly / Xcode)
+        working-directory: platforms/ios
+        run: |
+          xcodebuild \
+            -project Vydyvo.xcodeproj \
+            -scheme Vydyvo \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath build/Vydyvo.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            archive
+          mkdir -p build/Payload
+          cp -r build/Vydyvo.xcarchive/Products/Applications/Vydyvo.app build/Payload/
+          cd build && zip -r ../../../vydyvo-ios-ipad-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-ipad-ipa
+          path: vydyvo-ios-ipad-unsigned.ipa
+
+  publish-release:
+    name: Опублікувати GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-desktop-go, build-electron-linux, build-electron-windows, build-android, build-ios-ipad]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: all-artifacts
+          merge-multiple: true
+      - name: Опублікувати артефакти у реліз
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: all-artifacts/*

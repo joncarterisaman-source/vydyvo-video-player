@@ -1,0 +1,20 @@
+# Залежності та артефакти збірки
+node_modules/
+dist/
+platforms/desktop-electron/node_modules/
+platforms/desktop-electron/dist/
+
+# Синхронізовані копії веб-асетів (генеруються через scripts/sync-web-assets.mjs)
+platforms/desktop-go/web/
+platforms/desktop-electron/web/
+platforms/ios/Vydyvo/www/
+
+# Згенеровані Xcode-проєкти (генеруються через xcodegen)
+platforms/ios/*.xcodeproj/
+platforms/ios/build/
+platforms/ios/DerivedData/
+
+# Тимчасові та системні файли
+.DS_Store
+Thumbs.db
+*.log

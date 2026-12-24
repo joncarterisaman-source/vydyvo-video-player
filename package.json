@@ -1,0 +1,24 @@
+{
+  "name": "ukr-video-player",
+  "version": "1.0.0",
+  "description": "Український веб-відеоплеєр «Видиво»",
+  "type": "module",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "test": "node --test tests/unit.test.mjs",
+    "test:e2e": "node tests/e2e-proof.mjs",
+    "check": "node --check src/main.js src/utils/time.js src/utils/subtitles.js src/utils/url-validator.js src/utils/storage.js src/state/store.js src/player/controller.js src/ui/renderer.js"
+  },
+  "keywords": [
+    "video-player",
+    "ukrainian",
+    "webvtt",
+    "srt",
+    "accessibility"
+  ],
+  "devDependencies": {
+    "playwright-core": "^1.66.1"
+  }
+}
