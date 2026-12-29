@@ -1,11 +1,15 @@
 /**
- * Точка входу українського відеоплеєра «Видиво».
+ * Точка входу українського відеоплеєра «Видиво» (v1.1.0).
+ * Підключає уніфікований міст для нативних обгорток (window.__vydyvoOpenExternal),
+ * обробку черги window.__vydyvoPendingExternal та query-параметра ?open=...&title=...
  */
 
 import { defaultStorage } from './utils/storage.js';
 import { createStore } from './state/store.js';
 import { createRenderer } from './ui/renderer.js';
 import { createPlayerController } from './player/controller.js';
+
+const NATIVE_WRAPPER_PORTS = new Set(['41731', '41732', '41733', '41734', '41739', '41740']);
 
 function collectDom() {
   const byId = (id) => document.getElementById(id);
@@ -101,6 +105,9 @@ function collectDom() {
     btnOpenFile: byId('btn-open-file'),
     btnOpenUrl: byId('btn-open-url'),
     btnAddSubtitles: byId('btn-add-subtitles'),
+    btnHeaderTheme: byId('btn-header-theme'),
+    btnShare: byId('btn-share'),
+    linkWebsite: byId('link-website'),
     btnShortcuts: byId('btn-shortcuts'),
     fileVideoInput: byId('file-video-input'),
     fileSubtitleInput: byId('file-subtitle-input'),
@@ -117,8 +124,14 @@ function collectDom() {
   };
 }
 
+function isRunningInNativeWrapper() {
+  return Boolean(window.__VYDYVO_NATIVE__) || NATIVE_WRAPPER_PORTS.has(String(window.location.port || ''));
+}
+
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
+  if (isRunningInNativeWrapper()) return;
+
   const isLocalhost =
     window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
   if (window.location.protocol !== 'https:' && !isLocalhost) return;
@@ -134,12 +147,46 @@ function registerServiceWorker() {
   );
 }
 
+function setupExternalBridge(controller) {
+  if (isRunningInNativeWrapper()) {
+    document.documentElement.dataset.native = 'true';
+  }
+
+  window.__vydyvoOpenExternal = (url, title, opts) =>
+    controller.openExternalMedia(url, title, opts);
+
+  // Обробляємо файли, передані нативною обгорткою ще до ініціалізації модуля
+  if (Array.isArray(window.__vydyvoPendingExternal) && window.__vydyvoPendingExternal.length > 0) {
+    const queue = window.__vydyvoPendingExternal.splice(0);
+    for (const item of queue) {
+      if (Array.isArray(item)) {
+        controller.openExternalMedia(item[0], item[1], item[2]);
+      } else if (item && typeof item === 'object') {
+        controller.openExternalMedia(item.url, item.title, item.opts || item);
+      }
+    }
+  }
+
+  // Підтримка query-параметрів ?open=<encoded-url>&title=<encoded-title> (напр. Go-лаунчер)
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const openUrl = params.get('open');
+    if (openUrl) {
+      const openTitle = params.get('title') || '';
+      controller.openExternalMedia(openUrl, openTitle, { sourceType: 'local' });
+    }
+  } catch {
+    /* Ігноруємо некоректний query string */
+  }
+}
+
 function bootstrap() {
   const dom = collectDom();
   const store = createStore({ storage: defaultStorage });
   const renderer = createRenderer(dom);
   const controller = createPlayerController({ dom, store, renderer });
   controller.init();
+  setupExternalBridge(controller);
   registerServiceWorker();
 }
 

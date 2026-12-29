@@ -1,13 +1,23 @@
 'use strict';
 
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, screen, shell } = require('electron');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { fileURLToPath } = require('node:url');
 
 const HOST = '127.0.0.1';
+const PREFERRED_PORT = 41732;
 const VIDEO_EXT_RE = /\.(mp4|webm|ogg|ogv|mov|mkv|m4v)$/i;
+
+// Нативний Wayland і коректне дробове масштабування на Linux
+if (process.platform === 'linux') {
+  app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
+  if (typeof app.setDesktopName === 'function') {
+    app.setDesktopName('vydyvo.desktop');
+  }
+}
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -37,6 +47,7 @@ let mainWindow = null;
 /** @type {http.Server | null} */
 let localServer = null;
 let serverBaseUrl = '';
+let isWindowLoaded = false;
 /** @type {Map<string, string>} token -> absolute file path */
 const externalFiles = new Map();
 /** @type {string[]} */
@@ -69,6 +80,23 @@ function resolveAppIcon() {
     }
   }
   return undefined;
+}
+
+function pipeFileStream(filePath, options, res) {
+  const stream = fs.createReadStream(filePath, options);
+  const cleanup = () => {
+    if (!stream.destroyed) {
+      stream.destroy();
+    }
+  };
+  res.on('close', cleanup);
+  stream.on('error', () => {
+    if (!res.headersSent) {
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+    }
+    res.end();
+  });
+  stream.pipe(res);
 }
 
 function streamFileWithRange(req, res, filePath) {
@@ -129,7 +157,7 @@ function streamFileWithRange(req, res, filePath) {
       return;
     }
 
-    fs.createReadStream(filePath, { start, end }).pipe(res);
+    pipeFileStream(filePath, { start, end }, res);
     return;
   }
 
@@ -146,90 +174,152 @@ function streamFileWithRange(req, res, filePath) {
     return;
   }
 
-  fs.createReadStream(filePath).pipe(res);
+  pipeFileStream(filePath, undefined, res);
 }
 
-function startLocalServer(webRoot) {
+function listenWithPreferredPort(server, preferredPort) {
   return new Promise((resolve, reject) => {
-    const normalizedRoot = path.resolve(webRoot);
-    const server = http.createServer((req, res) => {
-      try {
-        if (req.method !== 'GET' && req.method !== 'HEAD') {
-          res.writeHead(405, { Allow: 'GET, HEAD' });
-          res.end('Method Not Allowed');
+    const attempt = (port, allowFallback) => {
+      const onError = (err) => {
+        server.off('listening', onListening);
+        if (allowFallback && port !== 0) {
+          attempt(0, false);
           return;
         }
+        reject(err);
+      };
 
-        const reqUrl = new URL(req.url || '/', `http://${HOST}`);
-        let pathname = decodeURIComponent(reqUrl.pathname);
-
-        // Потокова віддача локальних відеофайлів, відкритих через CLI або меню «Файл»
-        if (pathname.startsWith('/__external/')) {
-          const parts = pathname.slice('/__external/'.length).split('/');
-          const token = parts[0];
-          const externalPath = externalFiles.get(token);
-          if (!externalPath) {
-            res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-            res.end('Not Found');
-            return;
-          }
-          streamFileWithRange(req, res, externalPath);
+      const onListening = () => {
+        server.off('error', onError);
+        const addr = server.address();
+        if (!addr || typeof addr === 'string') {
+          reject(new Error('Не вдалося отримати порт локального сервера'));
           return;
         }
+        resolve(`http://${HOST}:${addr.port}`);
+      };
 
-        if (pathname === '/') {
-          pathname = '/index.html';
-        }
+      server.once('error', onError);
+      server.once('listening', onListening);
+      server.listen(port, HOST);
+    };
 
-        const resolved = path.resolve(normalizedRoot, `.${pathname}`);
-        if (!resolved.startsWith(normalizedRoot + path.sep) && resolved !== normalizedRoot) {
-          res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
-          res.end('Forbidden');
-          return;
-        }
-
-        streamFileWithRange(req, res, resolved);
-      } catch {
-        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end('Internal Server Error');
-      }
-    });
-
-    server.on('error', reject);
-    server.listen(0, HOST, () => {
-      const addr = server.address();
-      if (!addr || typeof addr === 'string') {
-        reject(new Error('Не вдалося отримати порт локального сервера'));
-        return;
-      }
-      resolve({ server, baseUrl: `http://${HOST}:${addr.port}` });
-    });
+    attempt(preferredPort, true);
   });
 }
 
-function extractVideoFilesFromArgv(argv) {
+async function startLocalServer(webRoot) {
+  const normalizedRoot = path.resolve(webRoot);
+  const server = http.createServer((req, res) => {
+    try {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.writeHead(405, { Allow: 'GET, HEAD' });
+        res.end('Method Not Allowed');
+        return;
+      }
+
+      const reqUrl = new URL(req.url || '/', `http://${HOST}`);
+      let pathname = decodeURIComponent(reqUrl.pathname);
+
+      // Потокова віддача локальних відеофайлів, відкритих через CLI або меню «Файл»
+      if (pathname.startsWith('/__external/')) {
+        const parts = pathname.slice('/__external/'.length).split('/');
+        const token = parts[0];
+        const externalPath = externalFiles.get(token);
+        if (!externalPath) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Not Found');
+          return;
+        }
+        streamFileWithRange(req, res, externalPath);
+        return;
+      }
+
+      if (pathname === '/') {
+        pathname = '/index.html';
+      }
+
+      const resolved = path.resolve(normalizedRoot, `.${pathname}`);
+      if (!resolved.startsWith(normalizedRoot + path.sep) && resolved !== normalizedRoot) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden');
+        return;
+      }
+
+      streamFileWithRange(req, res, resolved);
+    } catch {
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Internal Server Error');
+    }
+  });
+
+  const baseUrl = await listenWithPreferredPort(server, PREFERRED_PORT);
+  return { server, baseUrl };
+}
+
+function normalizeFileArg(rawArg, workingDirectory) {
+  if (!rawArg || rawArg.startsWith('-')) return null;
+
+  let candidate = rawArg;
+  if (/^file:\/\//i.test(candidate)) {
+    try {
+      candidate = fileURLToPath(candidate);
+    } catch {
+      return null;
+    }
+  }
+
+  const baseDir = workingDirectory && typeof workingDirectory === 'string'
+    ? workingDirectory
+    : process.cwd();
+  const resolved = path.resolve(baseDir, candidate);
+
+  if (!VIDEO_EXT_RE.test(resolved) || !fs.existsSync(resolved)) {
+    return null;
+  }
+
+  try {
+    if (fs.statSync(resolved).isFile()) {
+      return resolved;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function extractVideoFilesFromArgv(argv, workingDirectory = process.cwd()) {
   const candidates = [];
   // У спакованому додатку перший аргумент — бінарник; у dev-режимі — electron + точка входу
   const startIdx = app.isPackaged ? 1 : 2;
   for (let i = startIdx; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (!arg || arg.startsWith('-')) continue;
-    const resolved = path.resolve(arg);
-    if (VIDEO_EXT_RE.test(resolved) && fs.existsSync(resolved)) {
-      try {
-        if (fs.statSync(resolved).isFile()) {
-          candidates.push(resolved);
-        }
-      } catch {
-        // Пропускаємо недоступні шляхи
-      }
+    const resolved = normalizeFileArg(argv[i], workingDirectory);
+    if (resolved) {
+      candidates.push(resolved);
     }
   }
   return candidates;
 }
 
+function dispatchExternalVideoToRenderer(streamUrl, title) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const script = `(() => {
+    const url = ${JSON.stringify(streamUrl)};
+    const title = ${JSON.stringify(title)};
+    if (typeof window.__vydyvoOpenExternal === 'function') {
+      window.__vydyvoOpenExternal(url, title);
+    } else {
+      window.__vydyvoPendingExternal = window.__vydyvoPendingExternal || [];
+      window.__vydyvoPendingExternal.push({ url, title });
+    }
+  })();`;
+  mainWindow.webContents.executeJavaScript(script).catch(() => {
+    /* Вікно могло закритися під час асинхронного виклику */
+  });
+}
+
 function registerAndOpenLocalVideo(filePath) {
-  if (!serverBaseUrl || !mainWindow || mainWindow.isDestroyed()) {
+  if (!serverBaseUrl || !mainWindow || mainWindow.isDestroyed() || !isWindowLoaded) {
     pendingFilePaths.push(filePath);
     return;
   }
@@ -241,10 +331,7 @@ function registerAndOpenLocalVideo(filePath) {
   const title = fileName.replace(VIDEO_EXT_RE, '').replace(/[_-]+/g, ' ').trim() || fileName;
   const streamUrl = `${serverBaseUrl}/__external/${token}/${encodeURIComponent(fileName)}`;
 
-  mainWindow.webContents.send('vydyvo:open-external-video', {
-    url: streamUrl,
-    title,
-  });
+  dispatchExternalVideoToRenderer(streamUrl, title);
 }
 
 async function showOpenVideoDialog() {
@@ -373,9 +460,13 @@ function buildAppMenu() {
 }
 
 function createWindow() {
+  const workArea = screen.getPrimaryDisplay().workAreaSize;
+  const initialWidth = Math.max(360, Math.min(1360, workArea.width - 24));
+  const initialHeight = Math.max(480, Math.min(860, workArea.height - 24));
+
   const win = new BrowserWindow({
-    width: 1360,
-    height: 860,
+    width: initialWidth,
+    height: initialHeight,
     minWidth: 360,
     minHeight: 480,
     title: 'Видиво — Український відеоплеєр',
@@ -392,6 +483,7 @@ function createWindow() {
   });
 
   mainWindow = win;
+  isWindowLoaded = false;
 
   win.once('ready-to-show', () => {
     win.show();
@@ -414,6 +506,7 @@ function createWindow() {
   });
 
   win.webContents.on('did-finish-load', () => {
+    isWindowLoaded = true;
     while (pendingFilePaths.length > 0) {
       const nextFile = pendingFilePaths.shift();
       if (nextFile) {
@@ -423,6 +516,7 @@ function createWindow() {
   });
 
   win.on('closed', () => {
+    isWindowLoaded = false;
     mainWindow = null;
   });
 
@@ -434,12 +528,12 @@ const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) {
   app.quit();
 } else {
-  app.on('second-instance', (_event, commandLine) => {
+  app.on('second-instance', (_event, commandLine, workingDirectory) => {
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
     }
-    const files = extractVideoFilesFromArgv(commandLine);
+    const files = extractVideoFilesFromArgv(commandLine, workingDirectory);
     for (const filePath of files) {
       registerAndOpenLocalVideo(filePath);
     }
@@ -447,8 +541,9 @@ if (!hasSingleInstanceLock) {
 
   app.on('open-file', (event, filePath) => {
     event.preventDefault();
-    if (VIDEO_EXT_RE.test(filePath) && fs.existsSync(filePath)) {
-      registerAndOpenLocalVideo(filePath);
+    const normalized = normalizeFileArg(filePath, process.cwd());
+    if (normalized) {
+      registerAndOpenLocalVideo(normalized);
     }
   });
 
@@ -457,7 +552,7 @@ if (!hasSingleInstanceLock) {
   });
 
   app.whenReady().then(async () => {
-    const cliFiles = extractVideoFilesFromArgv(process.argv);
+    const cliFiles = extractVideoFilesFromArgv(process.argv, process.cwd());
     for (const filePath of cliFiles) {
       pendingFilePaths.push(filePath);
     }

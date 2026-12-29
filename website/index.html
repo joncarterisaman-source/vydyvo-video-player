@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Видиво — Український кросплатформенний відеоплеєр</title>
+  <meta name="description" content="Видиво — сучасний український відеоплеєр із відкритим кодом для iPhone (включно з iPhone 11), iPad, Android, Windows, Linux і веб-браузерів. Субтитри WebVTT/SRT, розділи, A–B цикл і доступність WCAG AA.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#111315" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#F6F4EF" media="(prefers-color-scheme: light)">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Видиво — Український відеоплеєр для всіх платформ">
+  <meta property="og:description" content="Вільний український відеоплеєр для iPhone 11, iPad, Android, Windows, Linux та Web/PWA. Без реклами, без трекінгу, повністю українською.">
+  <meta property="og:image" content="https://joncarterisaman-source.github.io/vydyvo-video-player/proof/01-desktop-dark-playing.png">
+  <link rel="icon" type="image/svg+xml" href="../icons/favicon.svg">
+  <link rel="apple-touch-icon" sizes="180x180" href="../icons/apple-touch-icon-180.png">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('color-scheme');
+        if (saved === 'dark' || saved === 'light') {
+          document.querySelector('meta[name="color-scheme"]').content = saved;
+          document.documentElement.dataset.theme = saved;
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a href="#main-content" class="skip-link" data-i18n="skip">Перейти до основного вмісту</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="#top" class="brand" aria-label="Видиво">
+        <img src="../icons/favicon.svg" alt="" width="34" height="34" class="brand-icon">
+        <span class="brand-name" data-i18n="brandName">Видиво</span>
+      </a>
+
+      <nav class="main-nav" aria-label="Основна навігація">
+        <a href="#platforms" data-i18n="navPlatforms">Платформи</a>
+        <a href="#features" data-i18n="navFeatures">Можливості</a>
+        <a href="#iphone11" data-i18n="navIos">iPhone 11 та iPad</a>
+        <a href="#gallery" data-i18n="navGallery">Скріншоти</a>
+        <a href="#press" data-i18n="navPress">Преса і GitHub</a>
+      </nav>
+
+      <div class="header-actions">
+        <button type="button" id="btn-lang" class="btn btn-ghost" aria-label="Switch language">EN</button>
+        <button type="button" id="btn-theme" class="btn btn-ghost" aria-label="Перемкнути тему" data-i18n="themeToggle">Тема</button>
+        <a href="../index.html" class="btn btn-primary" data-i18n="openPlayer">Відкрити плеєр</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <section id="top" class="hero">
+      <div class="container hero-centered">
+        <p class="eyebrow" data-i18n="heroEyebrow">Відкритий код · Без реклами · 100% українською</p>
+        <h1 data-i18n="heroTitle">Український відеоплеєр для кожного вашого екрана</h1>
+        <p class="hero-lead" data-i18n="heroLead">
+          «Видиво» працює однаково чисто на iPhone 11, iPad, Android, Windows і Linux. Локальні відео, субтитри WebVTT та SRT із кирилицею, розділи, точний A–B цикл, закладки таймкодів і доступність WCAG 2.1 AA.
+        </p>
+
+        <div class="hero-download-center">
+          <a
+            id="btn-hero-download"
+            href="https://github.com/joncarterisaman-source/vydyvo-video-player/releases/latest"
+            class="btn btn-primary btn-download-hero"
+            data-i18n="heroDownloadCenter"
+          >Завантажити Видиво</a>
+          <p id="detected-platform-hint" class="detected-hint" data-i18n="heroDownloadHint">
+            Android (.apk) · Windows (.exe) · Linux (.AppImage / .deb) · iPhone 11 &amp; iPad (PWA / SwiftUI)
+          </p>
+          <div class="hero-secondary-actions">
+            <a href="../index.html" class="btn btn-secondary" data-i18n="heroLaunch">Відкрити веб-плеєр онлайн</a>
+            <a href="#platforms" class="btn btn-ghost" data-i18n="heroAllPlatforms">Усі платформи</a>
+          </div>
+        </div>
+
+        <dl class="hero-stats" aria-label="Ключові показники">
+          <div>
+            <dt data-i18n="statPlatformsLabel">Платформи</dt>
+            <dd>iOS · iPadOS · Android · Win · Linux</dd>
+          </div>
+          <div>
+            <dt data-i18n="statPrivacyLabel">Приватність</dt>
+            <dd data-i18n="statPrivacyVal">0 трекерів, локальна обробка</dd>
+          </div>
+          <div>
+            <dt data-i18n="statLicenseLabel">Ліцензія</dt>
+            <dd>MIT Open Source</dd>
+          </div>
+        </dl>
+
+        <figure class="hero-media">
+          <img
+            src="../proof/01-desktop-dark-playing.png"
+            alt="Відеоплеєр Видиво у темній темі під час відтворення відео Карпати на світанку з українськими субтитрами та плейлистом"
+            width="1440"
+            height="900"
+            loading="eager"
+          >
+          <figcaption data-i18n="heroCaption">Реальний кадр роботи плеєра «Видиво» у Google Chrome із вбудованим HD-відео та українськими субтитрами WebVTT.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="platforms" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="platformsTitle">Завантажити або встановити на вашу платформу</h2>
+          <p class="section-sub" data-i18n="platformsSub">
+            Оберіть пристрій: усі десктопні й Android-збірки публікуються автоматично у GitHub Releases, а для iPhone 11 та iPad доступне миттєве встановлення PWA через Safari і нативний SwiftUI-проєкт.
+          </p>
+        </div>
+
+        <div class="platform-grid">
+          <article class="platform-card">
+            <h3 data-i18n="cardIphoneTitle">iPhone (особливо iPhone 11)</h3>
+            <p class="platform-meta">iOS 15+ · Safari PWA · SwiftUI</p>
+            <p data-i18n="cardIphoneDesc">
+              Повна адаптація під екран Liquid Retina 414×896, виріз notch і Home Indicator у портретній та альбомній орієнтаціях, inline-відтворення, AirPlay, iOS Fullscreen із субтитрами та офлайн-кеш.
+            </p>
+            <div class="card-actions">
+              <a href="../index.html" class="btn btn-primary" data-i18n="cardIphoneCta">Відкрити PWA у Safari</a>
+              <a href="#iphone11" class="btn btn-secondary" data-i18n="cardGuide">Інструкція</a>
+            </div>
+          </article>
+
+          <article class="platform-card">
+            <h3 data-i18n="cardIpadTitle">iPad</h3>
+            <p class="platform-meta">iPadOS 15+ · Split View · Magic Keyboard</p>
+            <p data-i18n="cardIpadDesc">
+              Зручний макет для портретного й альбомного перегляду, адаптація під Split View, підтримка гарячих клавіш клавіатури, великі цілі дотику ≥ 44px та «Картинка в картинці».
+            </p>
+            <div class="card-actions">
+              <a href="../index.html" class="btn btn-primary" data-i18n="cardIpadCta">Встановити на iPad</a>
+              <a href="https://github.com/joncarterisaman-source/vydyvo-video-player/tree/main/platforms/ios" class="btn btn-secondary" target="_blank" rel="noopener" data-i18n="cardSource">SwiftUI-код</a>
+            </div>
+          </article>
+
+          <article class="platform-card">
+            <h3>Android</h3>
+            <p class="platform-meta">Android 7.0 – 15 · APK (12 МБ)</p>
+            <p data-i18n="cardAndroidDesc">
+              Нативний Kotlin-додаток із вбудованим локальним сервером HTTP 206, системним вибором відео й субтитрів із пам’яті смартфона, повноекранним поворотом, жестом «Назад» і PiP.
+            </p>
+            <div class="card-actions">
+              <a href="https://github.com/joncarterisaman-source/vydyvo-video-player/releases/latest" class="btn btn-primary" target="_blank" rel="noopener" data-i18n="cardDownloadApk">Завантажити .APK</a>
+            </div>
+          </article>
+
+          <article class="platform-card">
+            <h3>Windows</h3>
+            <p class="platform-meta">Windows 10 / 11 · x64 &amp; ARM64</p>
+            <p data-i18n="cardWinDesc">
+              Український інсталятор NSIS, портативна версія Electron і надлегкий автономний GUI-файл Go (~14 МБ) без встановлення та консольного вікна. Підтримка асоціацій відеофайлів.
+            </p>
+            <div class="card-actions">
+              <a href="https://github.com/joncarterisaman-source/vydyvo-video-player/releases/latest" class="btn btn-primary" target="_blank" rel="noopener" data-i18n="cardDownloadWin">Завантажити .EXE</a>
+            </div>
+          </article>
+
+          <article class="platform-card">
+            <h3>Linux</h3>
+            <p class="platform-meta">AppImage · .deb · Static Go (x64 &amp; ARM64)</p>
+            <p data-i18n="cardLinuxDesc">
+              Готові пакети AppImage та .deb для Ubuntu/Debian, статичний бінарник Go для будь-якого дистрибутива, скрипт ярлика `.desktop`, запуск з CLI та WebM/MP4 сумісність.
+            </p>
+            <div class="card-actions">
+              <a href="https://github.com/joncarterisaman-source/vydyvo-video-player/releases/latest" class="btn btn-primary" target="_blank" rel="noopener" data-i18n="cardDownloadLinux">Завантажити Linux</a>
+            </div>
+          </article>
+
+          <article class="platform-card">
+            <h3 data-i18n="cardWebTitle">Веб-браузер (PWA)</h3>
+            <p class="platform-meta">Chrome · Safari · Firefox · Edge</p>
+            <p data-i18n="cardWebDesc">
+              Працює миттєво без встановлення. Ваші локальні файли та субтитри `.srt`/`.vtt` обробляються виключно у пам’яті пристрою і ніколи не завантажуються на сторонні сервери.
+            </p>
+            <div class="card-actions">
+              <a href="../index.html" class="btn btn-primary" data-i18n="openPlayer">Відкрити плеєр</a>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="featuresTitle">Створено для щоденного комфорту без компромісів</h2>
+          <p class="section-sub" data-i18n="featuresSub">Кожна деталь пройшла аудит дизайну, код-рев’ю, кросплатформенну перевірку та тестування реальними сценаріями користувачів.</p>
+        </div>
+
+        <div class="feature-grid">
+          <div class="feature-item">
+            <h3 data-i18n="feat1Title">Українські субтитри WebVTT та SRT</h3>
+            <p data-i18n="feat1Desc">Миттєва локальна конвертація .srt у WebVTT із чистою кирилицею UTF-8, 3 розміри шрифту, 3 рівні фону (контраст до 19.34:1) і захист від перекриття панеллю керування.</p>
+          </div>
+          <div class="feature-item">
+            <h3 data-i18n="feat2Title">Точне керування й українська розкладка</h3>
+            <p data-i18n="feat2Desc">Усі гарячі клавіші працюють за фізичним кодом клавіш як на англійській (QWERTY), так і на українській (ЙЦУКЕН) розкладці: перемотування, покадровий крок, швидкість 0,25×–2×.</p>
+          </div>
+          <div class="feature-item">
+            <h3 data-i18n="feat3Title">A–B повтор, розділи та закладки</h3>
+            <p data-i18n="feat3Desc">Ідеально для навчання, монтажу й вивчення мов: точний A–B цикл через requestAnimationFrame, навігація за розділами та закладки таймкодів із нотатками й кнопкою скасування видалення.</p>
+          </div>
+          <div class="feature-item">
+            <h3 data-i18n="feat4Title">Мобільні жести та Media Session</h3>
+            <p data-i18n="feat4Desc">Подвійний тап ліворуч/праворуч для швидкого перемотування, автоматичне збереження позиції перегляду, керування з екрана блокування та навушників AirPods/Bluetooth.</p>
+          </div>
+          <div class="feature-item">
+            <h3 data-i18n="feat5Title">Світла, темна та системна теми</h3>
+            <p data-i18n="feat5Desc">Благородна палітра «Теплий антрацит / Теплий алебастр» із контрастністю WCAG 2.1 AA, без мерехтіння при завантаженні (anti-FOUC) і з автоматичною синхронізацією статус-бара.</p>
+          </div>
+          <div class="feature-item">
+            <h3 data-i18n="feat6Title">Прозорий відкритий код і тести</h3>
+            <p data-i18n="feat6Desc">Нуль зовнішніх трекерів, нуль небезпечного innerHTML, повне покриття модульними та наскрізними E2E-тестами у справжньому браузері Chromium перед кожним релізом.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="iphone11" class="section">
+      <div class="container ios-spotlight">
+        <div class="ios-copy">
+          <p class="eyebrow" data-i18n="iosEyebrow">Оптимізація під Apple iOS / iPadOS</p>
+          <h2 data-i18n="iosTitle">Як встановити «Видиво» на iPhone 11 та iPad за 15 секунд</h2>
+          <ol class="steps-list">
+            <li data-i18n="iosStep1">Відкрийте веб-плеєр «Видиво» у браузері <strong>Safari</strong> на вашому iPhone 11 або iPad.</li>
+            <li data-i18n="iosStep2">Натисніть кнопку <strong>«Поділитися»</strong> (квадрат зі стрілкою вгору внизу екрана на iPhone або вгорі на iPad).</li>
+            <li data-i18n="iosStep3">Оберіть пункт <strong>«На екран «Додому»»</strong> і натисніть <strong>«Додати»</strong> — іконка «Видиво» з’явиться поруч з іншими додатками.</li>
+            <li data-i18n="iosStep4">Відкривайте власні відеофайли з додатку «Файли» або дивіться вбудовану відеотеку офлайн із підтримкою вирізу notch, субтитрів та AirPlay.</li>
+          </ol>
+          <div class="card-actions">
+            <a href="../index.html" class="btn btn-primary" data-i18n="iosLaunchBtn">Відкрити у Safari зараз</a>
+            <a href="https://github.com/joncarterisaman-source/vydyvo-video-player/tree/main/platforms/ios" class="btn btn-secondary" target="_blank" rel="noopener" data-i18n="iosXcodeBtn">Нативний SwiftUI проєкт (Xcode)</a>
+          </div>
+        </div>
+
+        <div class="ios-screens">
+          <figure class="device-shot">
+            <img src="../proof/05-iphone11-portrait.png" alt="Видиво на екрані iPhone 11 (414×896) з українськими субтитрами та плейлистом" width="414" height="896" loading="lazy">
+            <figcaption>iPhone 11 (414×896)</figcaption>
+          </figure>
+          <figure class="device-shot device-shot-ipad">
+            <img src="../proof/06-ipad-portrait.png" alt="Видиво на екрані iPad (820×1180) з повним керуванням та плейлистом" width="820" height="1180" loading="lazy">
+            <figcaption>iPad (820×1180)</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section id="gallery" class="section section-alt">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="galleryTitle">Інтерфейс у деталях</h2>
+          <p class="section-sub" data-i18n="gallerySub">Реальні знімки інтерфейсу у світлій і темній темах, меню налаштувань і довідці гарячих клавіш.</p>
+        </div>
+        <div class="gallery-grid">
+          <figure class="gallery-card">
+            <img src="../proof/02-desktop-light-settings.png" alt="Світла тема плеєра Видиво з відкритим меню налаштувань субтитрів, A-B циклу і теми" width="1440" height="900" loading="lazy">
+            <figcaption data-i18n="gal1">Світла тема «Теплий алебастр» і темне меню налаштувань поверх відео</figcaption>
+          </figure>
+          <figure class="gallery-card">
+            <img src="../proof/03-desktop-shortcuts-dialog.png" alt="Модальне вікно гарячих клавіш українською мовою у плеєрі Видиво" width="1440" height="900" loading="lazy">
+            <figcaption data-i18n="gal2">Довідка гарячих клавіш із підтримкою української та англійської розкладок</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section id="press" class="section">
+      <div class="container press-box">
+        <div>
+          <h2 data-i18n="pressTitle">Відкритий код, прескіт і поширення</h2>
+          <p data-i18n="pressDesc">
+            «Видиво» є відкритим проєктом. Журналісти, блогери, викладачі та розробники можуть вільно тестувати плеєр, ділитися посиланням, використовувати пресматеріали та долучатися до розвитку на GitHub.
+          </p>
+        </div>
+        <div class="press-links">
+          <a href="https://github.com/joncarterisaman-source/vydyvo-video-player" class="btn btn-primary" target="_blank" rel="noopener">GitHub</a>
+          <a href="https://github.com/joncarterisaman-source/vydyvo-video-player/releases" class="btn btn-secondary" target="_blank" rel="noopener" data-i18n="pressReleases">Усі релізи</a>
+          <a href="https://github.com/joncarterisaman-source/vydyvo-video-player/tree/main/docs/outreach" class="btn btn-secondary" target="_blank" rel="noopener" data-i18n="pressKitBtn">Прескіт (UA / EN)</a>
+          <a href="https://github.com/joncarterisaman-source/vydyvo-video-player/tree/main/docs/wikipedia" class="btn btn-secondary" target="_blank" rel="noopener" data-i18n="pressWikiBtn">Матеріали для Вікіпедії</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p data-i18n="footerCopy">Видиво — вільний український кросплатформенний відеоплеєр. Ліцензія MIT.</p>
+      <div class="footer-links">
+        <a href="../index.html" data-i18n="openPlayer">Відкрити плеєр</a>
+        <a href="https://github.com/joncarterisaman-source/vydyvo-video-player" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/joncarterisaman-source/vydyvo-video-player/releases" target="_blank" rel="noopener" data-i18n="pressReleases">Релізи</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

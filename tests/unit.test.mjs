@@ -22,9 +22,11 @@ import { createStorage } from '../src/utils/storage.js';
 import {
   BUILTIN_VIDEOS,
   DEFAULT_SETTINGS,
+  MAX_PROGRESS_ENTRIES,
   STORAGE_KEYS,
   createStore,
   getActiveChapterIndex,
+  getStableVideoKey,
 } from '../src/state/store.js';
 import { classifyShortcutEvent, resolvePlayableSource } from '../src/player/controller.js';
 
@@ -436,4 +438,106 @@ test('controller.js + store.js: резервні WebM-потоки (fallbackSrc)
   // Порожнє/некоректне відео повертає порожній рядок без винятків
   assert.equal(resolvePlayableSource(null, () => ''), '');
   assert.equal(resolvePlayableSource({}, () => ''), '');
+});
+
+test('controller.js: фікс Shift+Slash на українській Windows-розкладці (кома НЕ відкриває/закриває довідку)', () => {
+  // Українська Windows-розкладка: Shift + Slash дає кому ',' — НЕ має вважатися '?'
+  assert.equal(
+    classifyShortcutEvent(
+      { code: 'Slash', key: ',', shiftKey: true },
+      { hasOpenDialog: true, isShortcutsDialogOpen: true },
+    ),
+    'ignore',
+  );
+
+  // Англійська розкладка: Shift + Slash дає '?' — закриває довідку
+  assert.equal(
+    classifyShortcutEvent(
+      { code: 'Slash', key: '?', shiftKey: true },
+      { hasOpenDialog: true, isShortcutsDialogOpen: true },
+    ),
+    'close-shortcuts',
+  );
+
+  // Українська розкладка: Shift + Digit7 дає '?' — закриває довідку
+  assert.equal(
+    classifyShortcutEvent(
+      { code: 'Digit7', key: '?', shiftKey: true },
+      { hasOpenDialog: true, isShortcutsDialogOpen: true },
+    ),
+    'close-shortcuts',
+  );
+});
+
+test('store.js: Resume Playback (vydyvo-progress, LRU 50, санітизація) та стабільні ключі локальних файлів (name+size)', () => {
+  const memMap = new Map([
+    [
+      STORAGE_KEYS.PROGRESS,
+      JSON.stringify({
+        'builtin-carpathians': { time: 7.456, duration: 18, updatedAt: 1000 },
+        badNull: null,
+        badNeg: { time: -5, duration: 10, updatedAt: 2000 },
+        badNaN: { time: 'NaN', duration: 10, updatedAt: 3000 },
+        __proto__: { time: 5, duration: 10, updatedAt: 4000 },
+      }),
+    ],
+  ]);
+
+  const storage = createStorage({
+    getItem: (k) => (memMap.has(k) ? memMap.get(k) : null),
+    setItem: (k, v) => memMap.set(k, v),
+    removeItem: (k) => memMap.delete(k),
+  });
+
+  const store = createStore({ storage });
+
+  // Санітизація завантаженого прогресу
+  assert.deepEqual(store.getSavedProgress('builtin-carpathians'), {
+    time: 7.46,
+    duration: 18,
+    updatedAt: 1000,
+  });
+  assert.equal(store.getSavedProgress('badNull'), null);
+  assert.equal(store.getSavedProgress('badNeg'), null);
+  assert.equal(store.getSavedProgress('badNaN'), null);
+  assert.equal(store.getSavedProgress('__proto__'), null);
+
+  // Стабільний ключ для локального файлу за name + size
+  const [fileRun1] = store.addLocalVideos([
+    {
+      title: 'Лекція 1',
+      src: 'blob:http://localhost/run-1',
+      fileName: 'Lecture_01.mp4',
+      fileSize: 1048576,
+    },
+  ]);
+  const stableKey = getStableVideoKey(fileRun1);
+  assert.equal(stableKey, 'local:Lecture_01.mp4:1048576');
+
+  store.saveProgress(stableKey, 125.4, 600);
+  store.addBookmark(stableKey, 60, 'Важлива формула');
+
+  // При повторному відкритті того самого файлу ключ збігається — прогрес і закладки на місці!
+  const [fileRun2] = store.addLocalVideos([
+    {
+      title: 'Лекція 1',
+      src: 'blob:http://localhost/run-2',
+      fileName: 'Lecture_01.mp4',
+      fileSize: 1048576,
+    },
+  ]);
+  assert.equal(getStableVideoKey(fileRun2), stableKey);
+  assert.equal(store.getSavedProgress(getStableVideoKey(fileRun2)).time, 125.4);
+  assert.equal(store.getBookmarks(getStableVideoKey(fileRun2)).length, 1);
+
+  // Очищення прогресу (як при ended)
+  assert.equal(store.clearProgress(stableKey), true);
+  assert.equal(store.getSavedProgress(stableKey), null);
+
+  // Обмеження LRU до MAX_PROGRESS_ENTRIES (50 записів)
+  for (let i = 0; i < MAX_PROGRESS_ENTRIES + 12; i += 1) {
+    store.saveProgress(`vid-${i}`, 10 + i, 100);
+  }
+  const savedKeys = Object.keys(store.getState().progressByVideo);
+  assert.equal(savedKeys.length, MAX_PROGRESS_ENTRIES);
 });

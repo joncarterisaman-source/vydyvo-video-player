@@ -1,0 +1,92 @@
+<!--
+EDITOR NOTICE (see docs/outreach/wikipedia-roadmap.md):
+1. Do NOT publish this draft directly to mainspace. Submit via Wikipedia:Articles for creation (WP:AfC) at [[Draft:Vydyvo]] ONLY AFTER adding at least 2–3 independent, reliable secondary sources with significant coverage (per WP:GNG and WP:NSOFT), such as editorial reviews in DOU.ua, ITC.ua, Mezha.Media, It's FOSS, OMG! Linux, or LinuxLinks.
+2. If you are affiliated with the project, disclose your conflict of interest (WP:COI) on your user page and on [[Draft talk:Vydyvo]] using {{connected contributor}}.
+3. Replace the TODO reference slots below with real secondary sources and consider trimming primary-only details if reviewers request stricter adherence to WP:PRIMARY.
+4. When ready for AfC submission, add {{subst:submit}} at the very top of [[Draft:Vydyvo]]. Leave categories commented out while in Draftspace.
+-->
+{{Infobox software
+| name                   = Vydyvo
+| caption                = Vydyvo video player interface
+| developer              = Vydyvo contributors
+| released               = {{Start date and age|2026|12|24}}
+| latest release version = 1.0.0
+| latest release date    = {{Start date and age|2026|12|24}}
+| repo                   = {{URL|https://github.com/joncarterisaman-source/vydyvo-video-player}}
+| programming language   = [[JavaScript]], [[HTML5]], [[CSS]], [[Go (programming language)|Go]], [[Kotlin (programming language)|Kotlin]], [[Swift (programming language)|Swift]]
+| operating system       = [[Android (operating system)|Android]], [[iOS]], [[iPadOS]], [[Linux]], [[Microsoft Windows]], [[Web browser|web browsers]]
+| platform               = [[Cross-platform software|Cross-platform]] ([[x86-64]], [[ARM64]], Web)
+| genre                  = [[Media player software|Video player]], [[Progressive web app]]
+| license                = [[MIT License]]<ref name="electron-pkg" />
+| website                = {{URL|https://joncarterisaman-source.github.io/vydyvo-video-player/website/}}
+}}
+
+'''Vydyvo''' ({{langx|uk|Видиво}}) is a free and open-source cross-platform [[media player software|video player]] with a Ukrainian-language user interface.<ref name="github-repo" /><ref name="website" /> It runs as a [[progressive web app]] (PWA) in web browsers and is distributed in native and desktop packages for [[Android (operating system)|Android]], [[iOS]]/[[iPadOS]], [[Microsoft Windows]], and [[Linux]].<ref name="github-repo" /><ref name="github-releases" /> Version 1.0.0 was released on December 24, 2026.<ref name="github-releases" />
+
+<!-- TODO: Add 1–2 sentences summarizing independent media coverage or reception once reliable secondary sources exist, cited with <ref name="independent-1" /> and <ref name="independent-2" />. -->
+
+== Overview ==
+Vydyvo is designed to play local video files and direct [[HTTP]]/[[HTTPS]] media URLs without advertisements or user telemetry.<ref name="website" /> The web application includes three bundled [[720p]] Ukrainian demonstration videos with chapters and [[WebVTT]] subtitles, and supports offline caching via a [[service worker]].<ref name="github-repo" /><ref name="live-pwa" /> Its source code is hosted on [[GitHub]], with the live web player deployed through [[GitHub Pages]].<ref name="github-repo" /><ref name="live-pwa" />
+
+== Architecture and platforms ==
+Vydyvo is built around a shared web core written in [[HTML5]], [[CSS]], and modular [[ECMAScript|ES Modules]] [[JavaScript]] with no third-party runtime dependencies.<ref name="github-repo" /> Platform-specific wrappers embed this core alongside local HTTP servers supporting byte-range requests (<code>HTTP 206 Partial Content</code>) to enable offline media seeking:<ref name="github-repo" />
+
+* '''Web / PWA:''' Runs in HTML5-capable web browsers and can be installed to the home screen on mobile and desktop devices, including [[iPhone]] (with safe-area layout support for devices such as [[iPhone 11]]) and [[iPad]] via [[Safari (web browser)|Safari]], supporting <code>playsinline</code>, [[Picture-in-picture|Picture-in-Picture]] (PiP), and [[AirPlay]].<ref name="github-repo" /><ref name="live-pwa" />
+* '''[[Android (operating system)|Android]]:''' A [[Kotlin (programming language)|Kotlin]] wrapper targeting Android 7.0 and later (API levels 24–35), distributed as an [[APK (file format)|APK]] package with a local HTTP 206 media server, system file selection, fullscreen playback, and PiP support.<ref name="github-repo" /><ref name="github-releases" />
+* '''[[iOS]] and [[iPadOS]]:''' A [[Swift (programming language)|Swift]] and [[SwiftUI]] application project targeting iOS 15.0 and later.<ref name="github-repo" />
+* '''[[Microsoft Windows]]:''' Distributed as standalone portable executables (<code>amd64</code> and <code>arm64</code>) built in [[Go (programming language)|Go]] using <code>embed.FS</code>, as well as [[Electron (software framework)|Electron]]-based [[Nullsoft Scriptable Install System|NSIS]] installers and portable builds with video file associations.<ref name="github-releases" /><ref name="electron-pkg" />
+* '''[[Linux]]:''' Distributed as standalone Go binaries (<code>amd64</code> and <code>arm64</code>) with a desktop entry installation script, and as Electron [[AppImage]] and [[deb (file format)|deb]] packages for <code>x86_64</code> and <code>arm64</code>.<ref name="github-releases" /><ref name="electron-pkg" />
+
+The project includes automated unit tests (using Node.js's built-in test runner) and end-to-end browser tests implemented with [[Playwright (software)|Playwright]].<ref name="github-repo" />
+
+== Features ==
+Reported functionality in Vydyvo includes:<ref name="github-repo" /><ref name="website" />
+* Playback of local video files ([[MP4]], [[WebM]], [[QuickTime File Format|MOV]], [[Matroska|MKV]], and [[Ogg]], subject to platform codec support) via file picker or [[drag and drop]], as well as direct <code>http://</code> and <code>https://</code> URLs with URL-scheme validation.
+* External subtitle support for [[WebVTT]] (<code>.vtt</code>) and [[SubRip]] (<code>.srt</code>) files, including client-side SRT-to-WebVTT conversion with [[UTF-8]] Cyrillic character support.
+* Playback controls including continuous timeline scrubbing with buffer and chapter markers, adjustable playback speed (0.25× to 2×), frame-by-frame stepping, and an A–B segment loop synchronized via <code>requestAnimationFrame</code>.
+* Chapter navigation, timestamped bookmarks with user notes and undo support, [[PNG]] frame capture, theater mode, fullscreen mode, and Picture-in-Picture.
+* Keyboard shortcuts bound to physical key codes (<code>KeyboardEvent.code</code>), allowing shortcuts to operate consistently under both Ukrainian ([[JCUKEN]]) and English ([[QWERTY]]) keyboard layouts.
+
+== Accessibility ==
+Vydyvo targets conformance with [[Web Content Accessibility Guidelines]] (WCAG) 2.1 Level AA.<ref name="github-repo" /> Its accessibility features include dark, light, and system color themes; configurable subtitle text size and background opacity (with contrast ratios up to 19.34:1); minimum 40-pixel control targets; keyboard-only navigation; and [[WAI-ARIA]] live status announcements for [[screen reader]]s.<ref name="github-repo" />
+
+<!-- TODO: Add a == Reception == section summarizing independent reviews and commentary once secondary sources are published. -->
+
+== See also ==
+* [[VLC media player]]
+* [[mpv (media player)]]
+* [[HTML video]]
+* [[Comparison of video player software]]
+
+== References ==
+{{Reflist|refs=
+<!-- TODO (REQUIRED BEFORE AfC SUBMISSION): Add at least 2–3 independent reliable secondary sources covering Vydyvo in depth, e.g.:
+<ref name="independent-1">{{cite web |url=https://dou.ua/... |title=... |trans-title=... |website=DOU |date=2027-01-... |access-date=2027-01-... |language=uk}}</ref>
+<ref name="independent-2">{{cite web |url=https://itc.ua/... |title=... |trans-title=... |website=ITC.ua |date=2027-01-... |access-date=2027-01-... |language=uk}}</ref>
+<ref name="independent-3">{{cite web |url=https://itsfoss.com/... |title=... |website=It's FOSS |date=2027-01-... |access-date=2027-01-... |language=en}}</ref>
+-->
+<ref name="github-repo">{{cite web |url=https://github.com/joncarterisaman-source/vydyvo-video-player |title=Vydyvo — Ukrainian video player (source repository) |website=GitHub |access-date=2026-12-29 |language=uk}}</ref>
+<ref name="website">{{cite web |url=https://joncarterisaman-source.github.io/vydyvo-video-player/website/ |title=Vydyvo — official website |website=vydyvo-video-player |access-date=2026-12-29 |language=uk}}</ref>
+<ref name="live-pwa">{{cite web |url=https://joncarterisaman-source.github.io/vydyvo-video-player/ |title=Vydyvo — Web / PWA video player |website=GitHub Pages |access-date=2026-12-29 |language=uk}}</ref>
+<ref name="github-releases">{{cite web |url=https://github.com/joncarterisaman-source/vydyvo-video-player/releases |title=Vydyvo v1.0.0 Releases (Android, Windows, Linux, iPhone 11 & iPad) |website=GitHub |date=2026-12-24 |access-date=2026-12-29 |language=uk}}</ref>
+<ref name="electron-pkg">{{cite web |url=https://github.com/joncarterisaman-source/vydyvo-video-player/blob/main/platforms/desktop-electron/package.json |title=vydyvo-desktop package configuration (package.json) |website=GitHub |access-date=2026-12-29 |language=en}}</ref>
+}}
+
+== External links ==
+* {{Official website|https://joncarterisaman-source.github.io/vydyvo-video-player/website/}}
+* [https://joncarterisaman-source.github.io/vydyvo-video-player/ Vydyvo Web / PWA player]
+* [https://github.com/joncarterisaman-source/vydyvo-video-player Vydyvo] on [[GitHub]]
+
+<!--
+Keep categories commented out while in Draftspace (WP:AFCDRAFT); uncomment or use {{Draft categories}} upon moving to mainspace:
+[[Category:Free video players]]
+[[Category:Cross-platform free software]]
+[[Category:Progressive web apps]]
+[[Category:Software using the MIT license]]
+[[Category:Android (operating system) software]]
+[[Category:IOS software]]
+[[Category:Linux multimedia software]]
+[[Category:Windows multimedia software]]
+[[Category:Ukrainian software]]
+[[Category:2026 software]]
+-->

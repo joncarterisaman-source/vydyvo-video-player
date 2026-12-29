@@ -30,7 +30,7 @@ const server = http.createServer((req, res) => {
   try {
     const reqUrl = new URL(req.url || '/', `http://${HOST}:${PORT}`);
     let pathname = decodeURIComponent(reqUrl.pathname);
-    if (pathname === '/') pathname = '/index.html';
+    if (pathname.endsWith('/')) pathname += 'index.html';
 
     const resolved = path.resolve(__dirname, `.${pathname}`);
     if (!resolved.startsWith(__dirname + path.sep) && resolved !== __dirname) {

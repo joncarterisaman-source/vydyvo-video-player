@@ -11,6 +11,7 @@
   border-radius: var(--radius-lg);
   overflow: hidden;
   user-select: none;
+  touch-action: manipulation;
   color: var(--hud-text);
   isolation: isolate;
 }
@@ -42,7 +43,30 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
+  touch-action: manipulation;
   background-color: var(--stage-bg);
+}
+
+/* Приховування фейкових слайдерів гучності на iOS/iPadOS (read-only volume) */
+html.is-ios-volume .volume-wrap,
+html.is-ios-volume .mobile-volume-row {
+  display: none !important;
+}
+
+/* Android нативний Picture-in-Picture (лише відео без зайвого UI) */
+html[data-android-pip="true"] .player-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  max-height: none;
+  aspect-ratio: auto;
+  border-radius: 0;
+}
+
+html[data-android-pip="true"] .hud-top,
+html[data-android-pip="true"] .hud-bottom,
+html[data-android-pip="true"] .big-play-btn {
+  display: none !important;
 }
 
 /* === Верхній HUD === */
@@ -147,10 +171,19 @@
   pointer-events: auto;
 }
 
-.player-stage[data-controls-hidden="true"]:not(:has(.hud-top:hover, .hud-bottom:hover, .hud-top :focus-visible, .hud-bottom :focus-visible)) .hud-top,
-.player-stage[data-controls-hidden="true"]:not(:has(.hud-top:hover, .hud-bottom:hover, .hud-top :focus-visible, .hud-bottom :focus-visible)) .hud-bottom {
+/* CP-04: блокування приховування за :hover лише для пристроїв із точним вказівником */
+.player-stage[data-controls-hidden="true"]:not(:has(.hud-top :focus-visible, .hud-bottom :focus-visible)) .hud-top,
+.player-stage[data-controls-hidden="true"]:not(:has(.hud-top :focus-visible, .hud-bottom :focus-visible)) .hud-bottom {
   opacity: 0;
   pointer-events: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .player-stage[data-controls-hidden="true"]:has(.hud-top:hover, .hud-bottom:hover) .hud-top,
+  .player-stage[data-controls-hidden="true"]:has(.hud-top:hover, .hud-bottom:hover) .hud-bottom {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 /* === Шкала прогресу (точна модель шарів z-index 1..7) === */
@@ -1363,7 +1396,7 @@
     inset: auto max(8px, env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px));
     width: auto;
     max-height: calc(74dvh - env(safe-area-inset-bottom, 0px));
-    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
     margin: 0;
     border-radius: var(--radius-lg);
   }
@@ -1373,28 +1406,54 @@
   }
 }
 
-/* === Ландшафтний режим iPhone 11 / смартфонів (захист HUD від notch та Home Indicator) === */
+/* === Планшет / iPad: помірна висота поповера налаштувань === */
+@media (max-width: 1099px) and (min-width: 640px) {
+  #settings-popover {
+    max-height: min(380px, calc(100dvh - 120px));
+  }
+}
+
+/* === Ландшафтний режим iPhone 11 (896×414) та Android (851×393): повний HUD без обрізання === */
 @media (max-height: 500px) and (orientation: landscape) {
+  :root {
+    --subtitle-offset-hud: 84px;
+    --subtitle-offset-idle: 14px;
+  }
+
   .player-stage {
-    max-height: calc(100dvh - 16px);
+    max-height: calc(100dvh - 48px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
     border-radius: 0;
   }
 
   .hud-top {
-    height: 44px;
-    padding: 8px max(16px, env(safe-area-inset-right, 0px)) 16px max(16px, env(safe-area-inset-left, 0px));
+    height: 40px;
+    padding: 6px max(16px, env(safe-area-inset-right, 0px)) 12px max(16px, env(safe-area-inset-left, 0px));
   }
 
   .hud-bottom {
-    padding: 12px max(16px, env(safe-area-inset-right, 0px)) max(6px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+    padding: 8px max(16px, env(safe-area-inset-right, 0px)) max(4px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+  }
+
+  .seekbar-wrap {
+    height: 30px;
+  }
+
+  .controls-row {
+    min-height: 40px;
   }
 
   .subtitle-layer {
     inset-inline: max(5%, env(safe-area-inset-left, 0px)) max(5%, env(safe-area-inset-right, 0px));
   }
+
+  #settings-popover {
+    max-height: min(380px, calc(100dvh - 96px));
+    right: max(12px, env(safe-area-inset-right, 0px));
+    bottom: max(56px, calc(48px + env(safe-area-inset-bottom, 0px)));
+  }
 }
 
-/* === Сенсорні пристрої (iPad, iPhone, Android): комфортні цілі ≥ 44px === */
+/* === Сенсорні пристрої (iPhone 11 414px, iPad, Android): комфортні цілі ≥ 44px === */
 @media (pointer: coarse) {
   .settings-close-btn,
   .radio-pill-label,
@@ -1408,8 +1467,9 @@
   }
 }
 
-@media (pointer: coarse) and (min-width: 420px) {
+@media (pointer: coarse) and (min-width: 380px) {
   .ctrl-btn {
+    width: var(--hit-mobile);
     min-width: var(--hit-mobile);
     min-height: var(--hit-mobile);
   }
@@ -1425,16 +1485,26 @@
   .player-stage:not(:fullscreen) .subtitle-layer[data-sub-size="large"] .subtitle-cue {
     font-size: clamp(14px, 4.2vw, 17px);
   }
-  .player-stage:not(:fullscreen) .subtitle-cue {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
 }
 
 @media (max-width: 419px) {
   .time-display[data-long="true"] .time-total {
+    display: none;
+  }
+}
+
+/* iPad Slide Over (320px): нуль переповнення HUD */
+@media (max-width: 359px) {
+  .hud-bottom {
+    padding-inline: 8px;
+  }
+
+  .ctrl-btn {
+    width: 36px;
+    min-width: 36px;
+  }
+
+  .time-total {
     display: none;
   }
 }

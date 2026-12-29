@@ -9,8 +9,10 @@ struct ExternalVideoRequest: Equatable {
 
 @main
 struct VydyvoApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var server = LocalHTTPServer()
     @State private var externalVideo: ExternalVideoRequest?
+    @State private var pendingOpenedURLs: [URL] = []
 
     init() {
         configureAudioSession()
@@ -50,9 +52,22 @@ struct VydyvoApp: App {
                         .ignoresSafeArea()
                 }
             }
-            .statusBar(hidden: false)
             .onAppear {
                 server.start()
+            }
+            .onChange(of: scenePhase) { newPhase in
+                if newPhase == .active {
+                    configureAudioSession()
+                    server.ensureRunning()
+                }
+            }
+            .onChange(of: server.baseURL) { newBaseURL in
+                guard newBaseURL != nil, !pendingOpenedURLs.isEmpty else { return }
+                let queued = pendingOpenedURLs
+                pendingOpenedURLs.removeAll()
+                for fileURL in queued {
+                    handleOpenedDocument(fileURL)
+                }
             }
             .onOpenURL { fileURL in
                 handleOpenedDocument(fileURL)
@@ -63,7 +78,8 @@ struct VydyvoApp: App {
     private func configureAudioSession() {
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(.playback, mode: .moviePlayback, options: [.allowAirPlay])
+            // Для .playback AirPlay активний за замовчуванням; .allowAirPlay невалідна для .playback (OSStatus -50)
+            try session.setCategory(.playback, mode: .moviePlayback)
             try session.setActive(true)
         } catch {
             // Продовжуємо запуск навіть якщо система тимчасово обмежила аудіосесію
@@ -71,6 +87,10 @@ struct VydyvoApp: App {
     }
 
     private func handleOpenedDocument(_ fileURL: URL) {
+        guard server.baseURL != nil else {
+            pendingOpenedURLs.append(fileURL)
+            return
+        }
         guard let registered = server.registerExternalFile(fileURL) else { return }
         externalVideo = ExternalVideoRequest(url: registered.streamURL, title: registered.title)
     }

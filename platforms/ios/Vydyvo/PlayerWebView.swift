@@ -3,10 +3,10 @@ import UIKit
 import WebKit
 
 /// Обгортка `WKWebView` для «Видиво» на iPhone 11 та iPad:
-/// - Апаратне вбудоване відтворення, Picture-in-Picture та AirPlay;
-/// - `contentInsetAdjustmentBehavior = .never`, щоб CSS `env(safe-area-inset-*)`
-///   точно керував вирізом екрана iPhone 11 та індикатором «Додому»;
-/// - Безшовний темний фон `#111315`.
+/// - Апаратне вбудоване відтворення, Picture-in-Picture, AirPlay та HTML Element Fullscreen (iPadOS 15.4+);
+/// - `WKUserScript` на `.atDocumentStart` встановлює `window.__VYDYVO_NATIVE__ = 'ios'`;
+/// - Надійне відкриття зовнішніх відео через `window.__vydyvoOpenExternal(url, title)` із чергою `window.__vydyvoPendingExternal`;
+/// - `contentInsetAdjustmentBehavior = .never`, щоб CSS `env(safe-area-inset-*)` точно керував вирізом iPhone 11.
 struct PlayerWebView: UIViewRepresentable {
     let url: URL
     @Binding var externalVideo: ExternalVideoRequest?
@@ -16,12 +16,27 @@ struct PlayerWebView: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> WKWebView {
+        let contentController = WKUserContentController()
+        let nativeMarkerScript = WKUserScript(
+            source: """
+            window.__VYDYVO_NATIVE__ = 'ios';
+            window.__vydyvoPendingExternal = window.__vydyvoPendingExternal || [];
+            """,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        )
+        contentController.addUserScript(nativeMarkerScript)
+
         let config = WKWebViewConfiguration()
+        config.userContentController = contentController
         config.allowsInlineMediaPlayback = true
         config.allowsPictureInPictureMediaPlayback = true
         config.allowsAirPlayForMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        if #available(iOS 15.4, *) {
+            config.preferences.isElementFullscreenEnabled = true
+        }
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
@@ -52,7 +67,7 @@ struct PlayerWebView: UIViewRepresentable {
         let originPort: Int?
         var isLoaded = false
         var lastExternalId: UUID?
-        private var pendingExternal: ExternalVideoRequest?
+        private var pendingExternal: [ExternalVideoRequest] = []
 
         init(originHost: String, originPort: Int?) {
             self.originHost = originHost
@@ -63,15 +78,18 @@ struct PlayerWebView: UIViewRepresentable {
             if isLoaded {
                 dispatchExternalVideo(request)
             } else {
-                pendingExternal = request
+                pendingExternal.append(request)
             }
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             isLoaded = true
-            if let pending = pendingExternal {
-                pendingExternal = nil
-                dispatchExternalVideo(pending)
+            if !pendingExternal.isEmpty {
+                let queued = pendingExternal
+                pendingExternal.removeAll()
+                for request in queued {
+                    dispatchExternalVideo(request)
+                }
             }
         }
 
@@ -90,7 +108,13 @@ struct PlayerWebView: UIViewRepresentable {
                 return
             }
 
-            if let scheme = targetURL.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+            let scheme = targetURL.scheme?.lowercased() ?? ""
+            if scheme == "blob" {
+                decisionHandler(.cancel)
+                return
+            }
+
+            if scheme == "http" || scheme == "https" {
                 UIApplication.shared.open(targetURL, options: [:], completionHandler: nil)
                 decisionHandler(.cancel)
                 return
@@ -113,13 +137,12 @@ struct PlayerWebView: UIViewRepresentable {
 
             let script = """
             (function(data) {
-              var urlInput = document.getElementById('input-video-url');
-              var titleInput = document.getElementById('input-video-title');
-              var form = document.getElementById('url-form');
-              if (!urlInput || !form) return;
-              urlInput.value = data.url;
-              if (titleInput) titleInput.value = data.title || '';
-              form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+              if (typeof window.__vydyvoOpenExternal === 'function') {
+                window.__vydyvoOpenExternal(data.url, data.title);
+              } else {
+                window.__vydyvoPendingExternal = window.__vydyvoPendingExternal || [];
+                window.__vydyvoPendingExternal.push({ url: data.url, title: data.title });
+              }
             })(\(jsonString));
             """
             webView.evaluateJavaScript(script, completionHandler: nil)

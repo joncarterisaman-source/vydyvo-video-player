@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"embed"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,6 +14,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -19,9 +22,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
+
+const preferredPort = 41731
 
 //go:embed all:web
 var embeddedWeb embed.FS
@@ -35,6 +42,8 @@ var mimeTypes = map[string]string{
 	".webmanifest": "application/manifest+json; charset=utf-8",
 	".mp4":         "video/mp4",
 	".m4v":         "video/mp4",
+	".mov":         "video/quicktime",
+	".mkv":         "video/x-matroska",
 	".webm":        "video/webm",
 	".ogg":         "video/ogg",
 	".ogv":         "video/ogg",
@@ -47,11 +56,122 @@ var mimeTypes = map[string]string{
 	".ico":         "image/x-icon",
 }
 
-func newWebHandler(webFS fs.FS) http.Handler {
+type externalRegistry struct {
+	mu    sync.RWMutex
+	files map[string]string
+}
+
+func newExternalRegistry() *externalRegistry {
+	return &externalRegistry{files: make(map[string]string)}
+}
+
+func (reg *externalRegistry) register(filePath string) (id string, title string, err error) {
+	st, err := os.Stat(filePath)
+	if err != nil {
+		return "", "", err
+	}
+	if st.IsDir() {
+		return "", "", fmt.Errorf("шлях є директорією: %s", filePath)
+	}
+
+	raw := make([]byte, 12)
+	if _, err := rand.Read(raw); err != nil {
+		return "", "", err
+	}
+	id = hex.EncodeToString(raw)
+
+	reg.mu.Lock()
+	reg.files[id] = filePath
+	reg.mu.Unlock()
+
+	base := filepath.Base(filePath)
+	ext := filepath.Ext(base)
+	name := strings.TrimSuffix(base, ext)
+	name = strings.NewReplacer("_", " ", "-", " ").Replace(name)
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = base
+	}
+	return id, name, nil
+}
+
+func (reg *externalRegistry) lookup(id string) (string, bool) {
+	reg.mu.RLock()
+	defer reg.mu.RUnlock()
+	p, ok := reg.files[id]
+	return p, ok
+}
+
+func normalizeCLIFilePath(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.HasPrefix(trimmed, "-") {
+		return ""
+	}
+	if strings.HasPrefix(strings.ToLower(trimmed), "file://") {
+		if u, err := url.Parse(trimmed); err == nil && u.Scheme == "file" {
+			decoded, err := url.PathUnescape(u.Path)
+			if err != nil {
+				decoded = u.Path
+			}
+			// На Windows file:///C:/video.mp4 має початковий слеш перед літерою диска
+			if runtime.GOOS == "windows" && len(decoded) >= 3 && decoded[0] == '/' && decoded[2] == ':' {
+				decoded = decoded[1:]
+			}
+			trimmed = filepath.FromSlash(decoded)
+		}
+	}
+	abs, err := filepath.Abs(trimmed)
+	if err != nil {
+		return trimmed
+	}
+	return abs
+}
+
+func newWebHandler(webFS fs.FS, externals *externalRegistry, lastActivity *atomic.Int64) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if lastActivity != nil {
+			lastActivity.Store(time.Now().Unix())
+		}
+
+		if r.URL.Path == "/__ping" {
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
 			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+			return
+		}
+
+		// Потокова віддача локальних відеофайлів, переданих через CLI або «Відкрити за допомогою»
+		if strings.HasPrefix(r.URL.Path, "/__external/") {
+			rest := strings.TrimPrefix(r.URL.Path, "/__external/")
+			id := strings.SplitN(rest, "/", 2)[0]
+			filePath, ok := externals.lookup(id)
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			f, err := os.Open(filePath)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			defer f.Close()
+			info, err := f.Stat()
+			if err != nil || info.IsDir() {
+				http.NotFound(w, r)
+				return
+			}
+			ext := strings.ToLower(filepath.Ext(filePath))
+			if ct, ok := mimeTypes[ext]; ok {
+				w.Header().Set("Content-Type", ct)
+			}
+			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			http.ServeContent(w, r, info.Name(), info.ModTime(), f)
 			return
 		}
 
@@ -116,6 +236,37 @@ func newWebHandler(webFS fs.FS) http.Handler {
 	})
 }
 
+func checkRangeRequest(client *http.Client, baseURL, mediaPath string) error {
+	reqRange, err := http.NewRequest(http.MethodGet, baseURL+mediaPath, nil)
+	if err != nil {
+		return fmt.Errorf("помилка створення Range-запиту: %w", err)
+	}
+	reqRange.Header.Set("Range", "bytes=0-1023")
+
+	respRange, err := client.Do(reqRange)
+	if err != nil {
+		return fmt.Errorf("помилка запиту Range на %s: %w", mediaPath, err)
+	}
+	bodyRange, err := io.ReadAll(respRange.Body)
+	respRange.Body.Close()
+	if err != nil {
+		return fmt.Errorf("помилка читання Range-відповіді: %w", err)
+	}
+	if respRange.StatusCode != http.StatusPartialContent {
+		return fmt.Errorf("очікувався HTTP 206 на %s, отримано %d", mediaPath, respRange.StatusCode)
+	}
+	contentRange := respRange.Header.Get("Content-Range")
+	if !strings.HasPrefix(contentRange, "bytes 0-1023/") {
+		return fmt.Errorf("некоректний Content-Range на %s: %q", mediaPath, contentRange)
+	}
+	if len(bodyRange) != 1024 {
+		return fmt.Errorf("очікувалося 1024 байт у Range-відповіді на %s, отримано %d", mediaPath, len(bodyRange))
+	}
+	fmt.Printf("[OK] GET %s (Range: bytes=0-1023) -> %d (%s, Content-Range: %s, %d bytes)\n",
+		mediaPath, respRange.StatusCode, respRange.Header.Get("Content-Type"), contentRange, len(bodyRange))
+	return nil
+}
+
 func runHeadlessCheck(baseURL string) error {
 	client := &http.Client{Timeout: 5 * time.Second}
 
@@ -137,45 +288,47 @@ func runHeadlessCheck(baseURL string) error {
 	}
 	fmt.Printf("[OK] GET / -> %d (%s, %d bytes)\n", respRoot.StatusCode, respRoot.Header.Get("Content-Type"), len(bodyRoot))
 
-	// 2. Перевірка Range-запиту відеопотоку (HTTP 206 Partial Content)
-	mediaPath := "/media/carpathians-dawn.mp4"
-	reqRange, err := http.NewRequest(http.MethodGet, baseURL+mediaPath, nil)
-	if err != nil {
-		return fmt.Errorf("помилка створення Range-запиту: %w", err)
+	// 2. Перевірка Range-запиту MP4 та WebM (HTTP 206 Partial Content)
+	if err := checkRangeRequest(client, baseURL, "/media/carpathians-dawn.mp4"); err != nil {
+		return err
 	}
-	reqRange.Header.Set("Range", "bytes=0-1023")
+	if err := checkRangeRequest(client, baseURL, "/media/carpathians-dawn.webm"); err != nil {
+		return err
+	}
 
-	respRange, err := client.Do(reqRange)
+	// 3. Перевірка /__ping (HTTP 204)
+	respPing, err := client.Get(baseURL + "/__ping")
 	if err != nil {
-		return fmt.Errorf("помилка запиту Range на %s: %w", mediaPath, err)
+		return fmt.Errorf("помилка запиту GET /__ping: %w", err)
 	}
-	bodyRange, err := io.ReadAll(respRange.Body)
-	respRange.Body.Close()
-	if err != nil {
-		return fmt.Errorf("помилка читання Range-відповіді: %w", err)
+	respPing.Body.Close()
+	if respPing.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("очікувався HTTP 204 на /__ping, отримано %d", respPing.StatusCode)
 	}
-	if respRange.StatusCode != http.StatusPartialContent {
-		return fmt.Errorf("очікувався HTTP 206 на %s, отримано %d", mediaPath, respRange.StatusCode)
-	}
-	contentRange := respRange.Header.Get("Content-Range")
-	if !strings.HasPrefix(contentRange, "bytes 0-1023/") {
-		return fmt.Errorf("некоректний Content-Range: %q", contentRange)
-	}
-	if len(bodyRange) != 1024 {
-		return fmt.Errorf("очікувалося 1024 байт у Range-відповіді, отримано %d", len(bodyRange))
-	}
-	fmt.Printf("[OK] GET %s (Range: bytes=0-1023) -> %d (%s, Content-Range: %s, %d bytes)\n",
-		mediaPath, respRange.StatusCode, respRange.Header.Get("Content-Type"), contentRange, len(bodyRange))
+	fmt.Printf("[OK] GET /__ping -> %d\n", respPing.StatusCode)
 
 	return nil
 }
 
 func appProfileDir() string {
-	cacheDir, err := os.UserCacheDir()
-	if err != nil || cacheDir == "" {
-		cacheDir = os.TempDir()
+	var baseDir string
+	if runtime.GOOS == "linux" {
+		if xdgData := os.Getenv("XDG_DATA_HOME"); xdgData != "" {
+			baseDir = filepath.Join(xdgData, "vydyvo")
+		} else if home, err := os.UserHomeDir(); err == nil && home != "" {
+			baseDir = filepath.Join(home, ".local", "share", "vydyvo")
+		}
 	}
-	dir := filepath.Join(cacheDir, "vydyvo-desktop-profile")
+	if baseDir == "" {
+		if cfgDir, err := os.UserConfigDir(); err == nil && cfgDir != "" {
+			baseDir = filepath.Join(cfgDir, "vydyvo")
+		} else if cacheDir, err := os.UserCacheDir(); err == nil && cacheDir != "" {
+			baseDir = filepath.Join(cacheDir, "vydyvo")
+		} else {
+			baseDir = filepath.Join(os.TempDir(), "vydyvo")
+		}
+	}
+	dir := filepath.Join(baseDir, "profile")
 	_ = os.MkdirAll(dir, 0o700)
 	return dir
 }
@@ -239,10 +392,10 @@ func findChromiumAppBrowser() string {
 	return ""
 }
 
-func launchDesktopWindow(url string) (cmd *exec.Cmd, isAppWindow bool, err error) {
+func launchDesktopWindow(targetURL string) (cmd *exec.Cmd, isAppWindow bool, err error) {
 	if browser := findChromiumAppBrowser(); browser != "" {
 		args := []string{
-			"--app=" + url,
+			"--app=" + targetURL,
 			"--window-size=1360,860",
 			"--new-window",
 			"--no-first-run",
@@ -250,7 +403,7 @@ func launchDesktopWindow(url string) (cmd *exec.Cmd, isAppWindow bool, err error
 			"--user-data-dir=" + appProfileDir(),
 		}
 		if runtime.GOOS == "linux" {
-			args = append(args, "--class=vydyvo")
+			args = append(args, "--class=vydyvo", "--ozone-platform-hint=auto")
 		}
 		c := exec.Command(browser, args...)
 		if startErr := c.Start(); startErr == nil {
@@ -262,11 +415,11 @@ func launchDesktopWindow(url string) (cmd *exec.Cmd, isAppWindow bool, err error
 	var fallback *exec.Cmd
 	switch runtime.GOOS {
 	case "windows":
-		fallback = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+		fallback = exec.Command("rundll32", "url.dll,FileProtocolHandler", targetURL)
 	case "darwin":
-		fallback = exec.Command("open", url)
+		fallback = exec.Command("open", targetURL)
 	default:
-		fallback = exec.Command("xdg-open", url)
+		fallback = exec.Command("xdg-open", targetURL)
 	}
 	if startErr := fallback.Start(); startErr != nil {
 		return nil, false, startErr
@@ -274,10 +427,25 @@ func launchDesktopWindow(url string) (cmd *exec.Cmd, isAppWindow bool, err error
 	return fallback, false, nil
 }
 
+func bindLocalListener(requestedPort int, headlessCheck bool) (net.Listener, error) {
+	if requestedPort > 0 {
+		return net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", requestedPort))
+	}
+	if !headlessCheck {
+		// Пріоритетний фіксований порт 41731 для збереження localStorage між запусками
+		if l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", preferredPort)); err == nil {
+			return l, nil
+		}
+	}
+	// Фолбек на довільний вільний порт, якщо 41731 зайнятий іншим екземпляром
+	return net.Listen("tcp", "127.0.0.1:0")
+}
+
 func main() {
 	headlessCheck := flag.Bool("headless-check", false, "Запустити сервер, перевірити HTTP 200 + Range 206 та завершити роботу")
 	noOpen := flag.Bool("no-open", false, "Не відкривати вікно браузера автоматично")
-	port := flag.Int("port", 0, "Локальний TCP-порт (0 — автоматичний вільний порт)")
+	keepAlive := flag.Bool("keep-alive", false, "Не завершувати сервер автоматично за відсутності активності у fallback-браузері")
+	port := flag.Int("port", 0, "Локальний TCP-порт (0 — пріоритет 41731 із фолбеком на вільний порт)")
 	flag.Parse()
 
 	webFS, err := fs.Sub(embeddedWeb, "web")
@@ -285,17 +453,37 @@ func main() {
 		log.Fatalf("Не вдалося ініціалізувати вбудовані ресурси: %v", err)
 	}
 
-	listenAddr := fmt.Sprintf("127.0.0.1:%d", *port)
-	listener, err := net.Listen("tcp", listenAddr)
+	externals := newExternalRegistry()
+	var initialOpenPath string
+	var initialOpenTitle string
+	for _, rawArg := range flag.Args() {
+		normalized := normalizeCLIFilePath(rawArg)
+		if normalized == "" {
+			continue
+		}
+		if id, title, regErr := externals.register(normalized); regErr == nil {
+			if initialOpenPath == "" {
+				initialOpenPath = "/__external/" + id
+				initialOpenTitle = title
+			}
+		} else {
+			log.Printf("Не вдалося відкрити файл %q: %v", rawArg, regErr)
+		}
+	}
+
+	listener, err := bindLocalListener(*port, *headlessCheck)
 	if err != nil {
-		log.Fatalf("Не вдалося відкрити локальний порт %s: %v", listenAddr, err)
+		log.Fatalf("Не вдалося відкрити локальний порт: %v", err)
 	}
 
 	tcpAddr := listener.Addr().(*net.TCPAddr)
 	baseURL := fmt.Sprintf("http://127.0.0.1:%d", tcpAddr.Port)
 
+	var lastActivity atomic.Int64
+	lastActivity.Store(time.Now().Unix())
+
 	server := &http.Server{
-		Handler:           newWebHandler(webFS),
+		Handler:           newWebHandler(webFS, externals, &lastActivity),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -307,7 +495,15 @@ func main() {
 		close(serverErrCh)
 	}()
 
-	fmt.Printf("Видиво запущено: %s\n", baseURL)
+	launchURL := baseURL + "/"
+	if initialOpenPath != "" {
+		q := url.Values{}
+		q.Set("open", initialOpenPath)
+		q.Set("title", initialOpenTitle)
+		launchURL = baseURL + "/?" + q.Encode()
+	}
+
+	fmt.Printf("Видиво запущено: %s\n", launchURL)
 
 	shutdown := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -330,17 +526,49 @@ func main() {
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 
 	appClosedCh := make(chan struct{})
+	var closeOnce sync.Once
+	triggerShutdown := func() {
+		closeOnce.Do(func() {
+			close(appClosedCh)
+		})
+	}
+
+	startIdleMonitor := func(idleTimeout time.Duration) {
+		if *keepAlive {
+			return
+		}
+		go func() {
+			ticker := time.NewTicker(15 * time.Second)
+			defer ticker.Stop()
+			for range ticker.C {
+				idleFor := time.Since(time.Unix(lastActivity.Load(), 0))
+				if idleFor >= idleTimeout {
+					triggerShutdown()
+					return
+				}
+			}
+		}()
+	}
+
 	if !*noOpen {
 		startedAt := time.Now()
-		cmd, isAppWindow, launchErr := launchDesktopWindow(baseURL)
+		cmd, isAppWindow, launchErr := launchDesktopWindow(launchURL)
 		if launchErr != nil {
-			log.Printf("Не вдалося автоматично відкрити вікно (%v). Відкрийте вручну: %s", launchErr, baseURL)
+			log.Printf("Не вдалося автоматично відкрити вікно (%v). Відкрийте вручну: %s", launchErr, launchURL)
+			startIdleMonitor(5 * time.Minute)
 		} else if cmd != nil {
+			if !isAppWindow {
+				// У fallback-браузері (Firefox / xdg-open / rundll32) процес запускача одразу завершується;
+				// м'яко зупиняємо сервер після тривалої неактивності, щоб не лишати зомбі-процесів.
+				startIdleMonitor(5 * time.Minute)
+			}
 			go func() {
 				_ = cmd.Wait()
-				// Якщо --app вікно реально працювало (>= 2 с) і користувач його закрив, завершуємо сервер.
 				if isAppWindow && time.Since(startedAt) >= 2*time.Second {
-					close(appClosedCh)
+					triggerShutdown()
+				} else if isAppWindow {
+					// Вікно передало керування вже відкритому профілю — переходимо на моніторинг активності.
+					startIdleMonitor(5 * time.Minute)
 				}
 			}()
 		}

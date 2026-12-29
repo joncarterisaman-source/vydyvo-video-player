@@ -24,11 +24,11 @@ jobs:
       - name: Отримати код
         uses: actions/checkout@v4
 
-      - name: Підготувати веб-бандл PWA
+      - name: Підготувати веб-бандл PWA та офіційний сайт
         run: |
           mkdir -p _site
           cp index.html manifest.webmanifest sw.js _site/
-          cp -r styles src icons media _site/
+          cp -r styles src icons media website proof _site/
           touch _site/.nojekyll
 
       - name: Налаштувати GitHub Pages

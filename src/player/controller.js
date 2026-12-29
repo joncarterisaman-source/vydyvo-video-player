@@ -6,7 +6,12 @@
  * Drag & Drop та синхронізація тем.
  */
 
-import { PLAYBACK_RATES, STORAGE_KEYS, getActiveChapterIndex } from '../state/store.js';
+import {
+  PLAYBACK_RATES,
+  STORAGE_KEYS,
+  getActiveChapterIndex,
+  getStableVideoKey,
+} from '../state/store.js';
 import { clamp, formatSpeedUk, formatTime } from '../utils/time.js';
 import { parseSubtitleFileContent } from '../utils/subtitles.js';
 import { deriveTitleFromUrl, validateVideoUrl } from '../utils/url-validator.js';
@@ -63,8 +68,8 @@ export function classifyShortcutEvent(event, context = {}) {
     return 'ignore';
   }
 
-  const isHelpCombo =
-    event.key === '?' || (Boolean(event.shiftKey) && event.code === 'Slash');
+  // Відкривати/закривати «Гарячі клавіші» лише по символу '?' (щоб українська кома Shift+Slash не спрацьовувала!)
+  const isHelpCombo = event.key === '?';
 
   // 1. Відкритий будь-який <dialog open>
   if (context.hasOpenDialog) {
@@ -165,6 +170,14 @@ export function createPlayerController({ dom, store, renderer }) {
     typeof window.matchMedia === 'function'
       ? window.matchMedia('(prefers-color-scheme: dark)')
       : null;
+  const fineHoverQuery =
+    typeof window.matchMedia === 'function'
+      ? window.matchMedia('(hover: hover) and (pointer: fine)')
+      : null;
+  const isIosVolumeReadOnly =
+    typeof navigator !== 'undefined' &&
+    (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
 
   const controllerAbort = new AbortController();
   const { signal: globalSignal } = controllerAbort;
@@ -172,6 +185,9 @@ export function createPlayerController({ dom, store, renderer }) {
   let tracksAbortController = null;
   let loadGeneration = 0;
   let lastLoadAutoplay = false;
+  let hasUserInteracted = false;
+  let hasRestoredProgressForLoad = false;
+  let lastProgressSaveAt = 0;
   let isLoading = true;
   let isScrubbing = false;
   let inPiP = false;
@@ -192,7 +208,12 @@ export function createPlayerController({ dom, store, renderer }) {
   let settingsKeyboardTrigger = false;
   let clickPlayTimer = null;
   let lastPointerType = 'mouse';
+  let lastPointerClientX = 0;
   let suppressTouchPlayClick = false;
+  let lastTouchTapTime = 0;
+  let lastTouchTapZone = '';
+  let touchTapTimer = null;
+  let touchSeekAccum = 0;
   let abRafId = null;
 
   // === Допоміжні перевірки стану ===
@@ -359,7 +380,185 @@ export function createPlayerController({ dom, store, renderer }) {
     }
   }
 
-  // === Автоприховування HUD ===
+  // === Media Session API (екран блокування, Control Center, AirPods, SMTC, MPRIS) ===
+  function resolveAbsoluteAssetUrl(relativeOrUrl) {
+    try {
+      return new URL(relativeOrUrl, window.location.href).href;
+    } catch {
+      return '';
+    }
+  }
+
+  function updateMediaSessionMetadata() {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator) || typeof MediaMetadata !== 'function') {
+      return;
+    }
+    const video = store.getCurrentVideo();
+    if (!video) {
+      try {
+        navigator.mediaSession.metadata = null;
+      } catch {
+        /* Ігноруємо обмеження середовища */
+      }
+      return;
+    }
+
+    const chapterTitle =
+      activeChapterIndex >= 0 && video.chapters?.[activeChapterIndex]
+        ? video.chapters[activeChapterIndex].title
+        : '';
+    const artworkSrc = resolveAbsoluteAssetUrl(video.poster || 'icons/icon-512.png');
+    const artworkType = video.poster ? 'image/jpeg' : 'image/png';
+
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: video.title,
+        artist: 'Видиво',
+        album: chapterTitle || 'Український відеоплеєр',
+        artwork: artworkSrc
+          ? [{ src: artworkSrc, sizes: '512x512', type: artworkType }]
+          : [],
+      });
+    } catch {
+      /* Безпечний фолбек */
+    }
+  }
+
+  function updateMediaSessionPlaybackState(state) {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.playbackState = state;
+    } catch {
+      /* Безпечний фолбек */
+    }
+  }
+
+  function updateMediaSessionPositionState() {
+    if (
+      typeof navigator === 'undefined' ||
+      !('mediaSession' in navigator) ||
+      typeof navigator.mediaSession.setPositionState !== 'function'
+    ) {
+      return;
+    }
+    const duration = getDuration();
+    const position = Number(videoEl.currentTime || 0);
+    const playbackRate = Number(videoEl.playbackRate || 1);
+    if (
+      !Number.isFinite(duration) ||
+      duration <= 0 ||
+      !Number.isFinite(position) ||
+      position < 0 ||
+      position > duration ||
+      !Number.isFinite(playbackRate) ||
+      playbackRate <= 0
+    ) {
+      return;
+    }
+    try {
+      navigator.mediaSession.setPositionState({
+        duration,
+        playbackRate,
+        position,
+      });
+    } catch {
+      /* iOS/WebView може відхилити setPositionState під час завантаження */
+    }
+  }
+
+  function setupMediaSessionHandlers() {
+    if (
+      typeof navigator === 'undefined' ||
+      !('mediaSession' in navigator) ||
+      typeof navigator.mediaSession.setActionHandler !== 'function'
+    ) {
+      return;
+    }
+
+    const bindHandler = (action, handler) => {
+      try {
+        navigator.mediaSession.setActionHandler(action, handler);
+      } catch {
+        /* Конкретний action не підтримується платформою */
+      }
+    };
+
+    bindHandler('play', () => {
+      hasUserInteracted = true;
+      safePlay();
+    });
+    bindHandler('pause', () => {
+      videoEl.pause();
+    });
+    bindHandler('seekbackward', (details) => {
+      const offset = Number(details?.seekOffset) || 10;
+      seekBy(-offset);
+    });
+    bindHandler('seekforward', (details) => {
+      const offset = Number(details?.seekOffset) || 10;
+      seekBy(offset);
+    });
+    bindHandler('seekto', (details) => {
+      if (!details || !Number.isFinite(details.seekTime)) return;
+      if (details.fastSeek && typeof videoEl.fastSeek === 'function') {
+        videoEl.fastSeek(clamp(details.seekTime, 0, getDuration()));
+        updateMediaSessionPositionState();
+      } else {
+        seekTo(details.seekTime);
+      }
+    });
+    bindHandler('previoustrack', () => {
+      saveCurrentPlaybackProgress(true);
+      if (store.selectPrev()) {
+        hasUserInteracted = true;
+        refreshPlaylistUI();
+        loadCurrentVideo({ autoplay: true });
+      }
+    });
+    bindHandler('nexttrack', () => {
+      saveCurrentPlaybackProgress(true);
+      if (store.selectNext()) {
+        hasUserInteracted = true;
+        refreshPlaylistUI();
+        loadCurrentVideo({ autoplay: true });
+      }
+    });
+  }
+
+  // === Автозбереження позиції (Resume Playback) ===
+  function saveCurrentPlaybackProgress(force = false) {
+    const video = store.getCurrentVideo();
+    if (!video) return;
+    const duration = getDuration();
+    if (!Number.isFinite(duration) || duration <= 0) return;
+    const currentTime = Number(videoEl.currentTime || 0);
+    if (!Number.isFinite(currentTime) || currentTime < 0) return;
+
+    const now = Date.now();
+    if (!force && now - lastProgressSaveAt < 2000) return;
+    lastProgressSaveAt = now;
+
+    const key = getStableVideoKey(video);
+    if (!key) return;
+
+    if (videoEl.ended || currentTime >= duration - 2) {
+      store.clearProgress(key);
+      return;
+    }
+    if (currentTime > 1) {
+      store.saveProgress(key, currentTime, duration);
+    }
+  }
+
+  // === Автоприховування HUD (CP-04: без sticky :hover на touch/pen) ===
+  function isTouchOrPen(pointerType) {
+    return pointerType === 'touch' || pointerType === 'pen';
+  }
+
+  function canHover() {
+    return Boolean(fineHoverQuery?.matches) && !isTouchOrPen(lastPointerType);
+  }
+
   function hasKeyboardFocusInHud() {
     const active = document.activeElement;
     if (!(active instanceof Element)) return false;
@@ -378,6 +577,8 @@ export function createPlayerController({ dom, store, renderer }) {
   }
 
   function shouldKeepControlsVisible() {
+    const hovered =
+      canHover() && (dom.hudTop.matches(':hover') || dom.hudBottom.matches(':hover'));
     return (
       videoEl.paused ||
       videoEl.ended ||
@@ -385,8 +586,7 @@ export function createPlayerController({ dom, store, renderer }) {
       isSettingsOpen() ||
       !dom.autonextCard.hidden ||
       !dom.stageError.hidden ||
-      dom.hudTop.matches(':hover') ||
-      dom.hudBottom.matches(':hover') ||
+      hovered ||
       hasKeyboardFocusInHud()
     );
   }
@@ -590,11 +790,12 @@ export function createPlayerController({ dom, store, renderer }) {
     }, 1000);
   }
 
-  // === Завантаження поточного відео (B-8) ===
+  // === Завантаження поточного відео (B-8 + Media Session + Resume Playback) ===
   function loadCurrentVideo({ autoplay = false } = {}) {
     loadGeneration += 1;
     const gen = loadGeneration;
     lastLoadAutoplay = Boolean(autoplay);
+    hasRestoredProgressForLoad = false;
     videoEl.dataset.loadGen = String(gen);
     retriedWithoutCors = false;
     retriedWithFallbackSrc = false;
@@ -622,8 +823,13 @@ export function createPlayerController({ dom, store, renderer }) {
       renderer.renderSubtitleControls(null, state.settings, { onSelectTrack: handleSelectSubtitleTrack });
       renderer.renderABLoop(state.abLoop, 0);
       renderer.renderSeekMarkers(null, [], 0);
+      updateMediaSessionMetadata();
+      updateMediaSessionPlaybackState('none');
       return;
     }
+
+    const storageKey = getStableVideoKey(video);
+    const bookmarks = store.getBookmarks(storageKey);
 
     isLoading = true;
     activeChapterIndex = getActiveChapterIndex(video, 0);
@@ -635,14 +841,16 @@ export function createPlayerController({ dom, store, renderer }) {
     renderer.renderBuffered(null, 0);
     renderer.renderChapters(video, activeChapterIndex, { onSeek: handleChapterSeek });
     renderer.renderActiveChapter(video, activeChapterIndex);
-    renderer.renderBookmarks(store.getBookmarks(video.id), {
+    renderer.renderBookmarks(bookmarks, {
       highlightId: highlightedBookmarkId,
       onSeek: handleBookmarkSeek,
       onDelete: handleDeleteBookmark,
     });
     renderer.renderSubtitleControls(video, state.settings, { onSelectTrack: handleSelectSubtitleTrack });
     renderer.renderABLoop(state.abLoop, video.duration || 0);
-    renderer.renderSeekMarkers(video, store.getBookmarks(video.id), video.duration || 0);
+    renderer.renderSeekMarkers(video, bookmarks, video.duration || 0);
+    updateMediaSessionMetadata();
+    updateMediaSessionPlaybackState('paused');
 
     videoEl.crossOrigin = 'anonymous';
     if (video.poster) {
@@ -809,6 +1017,7 @@ export function createPlayerController({ dom, store, renderer }) {
     store.updateSettings({ playbackRate: rate });
     applySettingsToVideoElement();
     renderer.renderSpeed(rate);
+    updateMediaSessionPositionState();
     if (showOsd) {
       const label = `Швидкість ${formatSpeedUk(rate)}`;
       renderer.showOsd(label);
@@ -829,6 +1038,7 @@ export function createPlayerController({ dom, store, renderer }) {
     if (nextIdx !== activeChapterIndex) {
       activeChapterIndex = nextIdx;
       renderer.renderActiveChapter(video, activeChapterIndex);
+      updateMediaSessionMetadata();
     }
   }
 
@@ -950,19 +1160,71 @@ export function createPlayerController({ dom, store, renderer }) {
     }
   }
 
-  // === Локальні відеофайли та URL ===
+  // === Локальні відеофайли, зовнішній міст та URL ===
   function importVideoFiles(files) {
     const entries = files.map((file) => {
       const src = URL.createObjectURL(file);
       const title = file.name.replace(VIDEO_EXT_RE, '').trim() || file.name;
-      return { title, src, isObjectUrl: true };
+      return {
+        title,
+        src,
+        isObjectUrl: true,
+        fileName: file.name,
+        fileSize: file.size,
+      };
     });
 
     if (entries.length === 0) return;
+    saveCurrentPlaybackProgress(true);
+    hasUserInteracted = true;
     store.addLocalVideos(entries);
     refreshPlaylistUI();
     loadCurrentVideo({ autoplay: true });
     renderer.announce(`Додано відео: ${entries[0].title}`);
+  }
+
+  /**
+   * Уніфікований міст для відкриття зовнішніх відеофайлів із нативних обгорток (iOS, Android, Electron, Go).
+   * @param {string} rawUrl
+   * @param {string} [rawTitle]
+   * @param {{ fileName?: string, fileSize?: number, autoplay?: boolean }} [opts]
+   */
+  function openExternalMedia(rawUrl, rawTitle = '', opts = {}) {
+    if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+    const trimmed = rawUrl.trim();
+
+    let resolvedUrl = '';
+    if (trimmed.startsWith('/')) {
+      try {
+        resolvedUrl = new URL(trimmed, window.location.origin).href;
+      } catch {
+        return false;
+      }
+    } else {
+      const validation = validateVideoUrl(trimmed);
+      if (!validation.valid || !validation.url) return false;
+      resolvedUrl = validation.url;
+    }
+
+    const cleanTitle =
+      String(rawTitle || '').trim() ||
+      deriveTitleFromUrl(resolvedUrl);
+
+    saveCurrentPlaybackProgress(true);
+    hasUserInteracted = true;
+    store.addLocalVideos([
+      {
+        title: cleanTitle,
+        src: resolvedUrl,
+        isObjectUrl: false,
+        fileName: opts?.fileName || cleanTitle,
+        fileSize: Number.isFinite(Number(opts?.fileSize)) ? Number(opts.fileSize) : undefined,
+      },
+    ]);
+    refreshPlaylistUI();
+    loadCurrentVideo({ autoplay: opts?.autoplay !== false });
+    renderer.announce(`Відкрито відео: ${cleanTitle}`);
+    return true;
   }
 
   async function handleDroppedOrSelectedFiles(fileList) {
@@ -999,13 +1261,14 @@ export function createPlayerController({ dom, store, renderer }) {
     }
   }
 
-  // === Закладки ===
+  // === Закладки (із підтримкою стабільного ключа файлу) ===
   function addBookmarkAtCurrent(note = '', { fromQuickButton = false } = {}) {
     const video = store.getCurrentVideo();
     if (!video) return;
 
+    const key = getStableVideoKey(video);
     const time = Math.floor(videoEl.currentTime || 0);
-    const result = store.addBookmark(video.id, time, note);
+    const result = store.addBookmark(key, time, note);
     const formatted = formatTime(result.bookmark.time);
 
     if (result.status === 'duplicate') {
@@ -1029,7 +1292,7 @@ export function createPlayerController({ dom, store, renderer }) {
     }
 
     refreshBookmarksUI();
-    renderer.renderSeekMarkers(video, store.getBookmarks(video.id), getDuration());
+    renderer.renderSeekMarkers(video, store.getBookmarks(key), getDuration());
     renderer.showToast({
       message: `Закладку на ${formatted} збережено`,
       type: 'success',
@@ -1046,13 +1309,14 @@ export function createPlayerController({ dom, store, renderer }) {
   function handleDeleteBookmark(bookmarkId) {
     const video = store.getCurrentVideo();
     if (!video) return;
-    const removed = store.removeBookmark(video.id, bookmarkId);
+    const key = getStableVideoKey(video);
+    const removed = store.removeBookmark(key, bookmarkId);
     if (!removed) return;
 
     const videoId = video.id;
     const timeStr = formatTime(removed.time);
     refreshBookmarksUI();
-    renderer.renderSeekMarkers(video, store.getBookmarks(videoId), getDuration());
+    renderer.renderSeekMarkers(video, store.getBookmarks(key), getDuration());
     renderer.announce(`Закладку на ${timeStr} видалено`);
 
     renderer.showToast({
@@ -1060,11 +1324,11 @@ export function createPlayerController({ dom, store, renderer }) {
       type: 'status',
       undoLabel: 'Скасувати',
       onUndo: () => {
-        store.restoreBookmark(videoId, removed);
+        store.restoreBookmark(key, removed);
         refreshBookmarksUI();
         const cur = store.getCurrentVideo();
         if (cur && cur.id === videoId) {
-          renderer.renderSeekMarkers(cur, store.getBookmarks(videoId), getDuration());
+          renderer.renderSeekMarkers(cur, store.getBookmarks(key), getDuration());
         }
         renderer.announce(`Закладку на ${timeStr} відновлено`);
       },
@@ -1079,10 +1343,12 @@ export function createPlayerController({ dom, store, renderer }) {
 
   // === Плейлист ===
   function handleSelectVideo(id) {
+    hasUserInteracted = true;
     if (store.getCurrentVideo()?.id === id) {
       togglePlay();
       return;
     }
+    saveCurrentPlaybackProgress(true);
     if (store.selectVideo(id)) {
       refreshPlaylistUI();
       loadCurrentVideo({ autoplay: true });
@@ -1134,7 +1400,7 @@ export function createPlayerController({ dom, store, renderer }) {
 
   function refreshBookmarksUI() {
     const video = store.getCurrentVideo();
-    const list = video ? store.getBookmarks(video.id) : [];
+    const list = video ? store.getBookmarks(getStableVideoKey(video)) : [];
     renderer.renderBookmarks(list, {
       highlightId: highlightedBookmarkId,
       onSeek: handleBookmarkSeek,
@@ -1530,6 +1796,7 @@ export function createPlayerController({ dom, store, renderer }) {
         if (!current) return;
 
         const duration = getDuration();
+        const storageKey = getStableVideoKey(current);
         isLoading = false;
         clearWaitingTimer();
 
@@ -1538,10 +1805,23 @@ export function createPlayerController({ dom, store, renderer }) {
           refreshPlaylistUI();
         }
 
+        // Автозбереження позиції (Resume Playback): відновлюємо, якщо > 3 с і < duration - 4 с
+        if (!hasRestoredProgressForLoad && duration > 8) {
+          hasRestoredProgressForLoad = true;
+          const saved = store.getSavedProgress(storageKey);
+          if (saved && saved.time > 3 && saved.time < duration - 4) {
+            videoEl.currentTime = saved.time;
+            if (hasUserInteracted || lastLoadAutoplay) {
+              renderer.showOsd(`Продовжено з ${formatTime(saved.time)}`);
+            }
+          }
+        }
+
         applySettingsToVideoElement();
         enforceTextTrackModes();
         syncActiveCues(true);
 
+        const bookmarks = store.getBookmarks(storageKey);
         renderer.renderLoading(false);
         renderer.renderVideoMeta(current, {
           duration,
@@ -1555,8 +1835,11 @@ export function createPlayerController({ dom, store, renderer }) {
           isScrubbing,
         });
         renderer.renderBuffered(videoEl.buffered, duration);
-        renderer.renderSeekMarkers(current, store.getBookmarks(current.id), duration);
+        renderer.renderSeekMarkers(current, bookmarks, duration);
         renderer.renderABLoop(store.getState().abLoop, duration);
+        updateActiveChapter(videoEl.currentTime || 0);
+        updateMediaSessionMetadata();
+        updateMediaSessionPositionState();
       },
       { signal: globalSignal },
     );
@@ -1602,11 +1885,14 @@ export function createPlayerController({ dom, store, renderer }) {
     videoEl.addEventListener(
       'playing',
       () => {
+        hasUserInteracted = true;
         isLoading = false;
         clearWaitingTimer();
         cancelAutonext();
         renderer.renderLoading(false);
         renderer.renderPlayState({ paused: false, ended: false });
+        updateMediaSessionPlaybackState('playing');
+        updateMediaSessionPositionState();
         startABMonitor();
         scheduleHideControls();
       },
@@ -1616,8 +1902,11 @@ export function createPlayerController({ dom, store, renderer }) {
     videoEl.addEventListener(
       'play',
       () => {
+        hasUserInteracted = true;
         cancelAutonext();
         renderer.renderPlayState({ paused: false, ended: false });
+        updateMediaSessionPlaybackState('playing');
+        updateMediaSessionPositionState();
         startABMonitor();
         scheduleHideControls();
       },
@@ -1628,7 +1917,10 @@ export function createPlayerController({ dom, store, renderer }) {
       'pause',
       () => {
         stopABMonitor();
+        saveCurrentPlaybackProgress(true);
         renderer.renderPlayState({ paused: true, ended: videoEl.ended });
+        updateMediaSessionPlaybackState('paused');
+        updateMediaSessionPositionState();
         showControls(true);
       },
       { signal: globalSignal },
@@ -1649,6 +1941,10 @@ export function createPlayerController({ dom, store, renderer }) {
           }
         }
 
+        if (!videoEl.paused && !isScrubbing) {
+          saveCurrentPlaybackProgress(false);
+        }
+
         renderer.renderTimeAndSeek({
           currentTime: current,
           duration,
@@ -1666,6 +1962,7 @@ export function createPlayerController({ dom, store, renderer }) {
       () => {
         syncActiveCues(true);
         updateActiveChapter(videoEl.currentTime || 0);
+        updateMediaSessionPositionState();
       },
       { signal: globalSignal },
     );
@@ -1682,6 +1979,11 @@ export function createPlayerController({ dom, store, renderer }) {
       'ended',
       () => {
         stopABMonitor();
+        const current = store.getCurrentVideo();
+        if (current) {
+          store.clearProgress(getStableVideoKey(current));
+        }
+
         const { abLoop, settings } = store.getState();
         if (abLoop.a !== null && abLoop.b !== null && abLoop.b > abLoop.a) {
           videoEl.currentTime = abLoop.a;
@@ -1690,6 +1992,7 @@ export function createPlayerController({ dom, store, renderer }) {
         }
 
         renderer.renderPlayState({ paused: true, ended: true });
+        updateMediaSessionPlaybackState('paused');
         showControls(true);
 
         if (!settings.loop && settings.autonext && store.getNextVideo()) {
@@ -1815,13 +2118,14 @@ export function createPlayerController({ dom, store, renderer }) {
       { signal: globalSignal },
     );
 
-    // M-11: розводимо touch-тап (показ прихованого HUD) та click / dblclick на десктопі
+    // Жести для touch / Apple Pencil (pen) + миша (CP-03, M-11)
     videoEl.addEventListener(
       'pointerdown',
       (event) => {
         lastPointerType = event.pointerType || 'mouse';
+        lastPointerClientX = event.clientX;
         suppressTouchPlayClick =
-          lastPointerType === 'touch' && dom.playerStage.dataset.controlsHidden === 'true';
+          isTouchOrPen(lastPointerType) && dom.playerStage.dataset.controlsHidden === 'true';
       },
       { signal: globalSignal },
     );
@@ -1836,12 +2140,76 @@ export function createPlayerController({ dom, store, renderer }) {
 
     videoEl.addEventListener(
       'click',
-      () => {
-        if (suppressTouchPlayClick) {
-          suppressTouchPlayClick = false;
-          showControls();
+      (event) => {
+        // Сенсорні пристрої та Apple Pencil: подвійний тап ліворуч/праворуч (±10 с), центр (Fullscreen), одинарний (HUD)
+        if (isTouchOrPen(lastPointerType)) {
+          const rect = videoEl.getBoundingClientRect();
+          const clientX = event.clientX || lastPointerClientX;
+          const relX = rect.width > 0 ? clamp((clientX - rect.left) / rect.width, 0, 1) : 0.5;
+          const zone = relX < 0.35 ? 'left' : relX > 0.65 ? 'right' : 'center';
+          const now = Date.now();
+          const isDoubleTap = now - lastTouchTapTime <= 300 && zone === lastTouchTapZone;
+
+          if (isDoubleTap) {
+            lastTouchTapTime = now;
+            if (touchTapTimer) {
+              clearTimeout(touchTapTimer);
+              touchTapTimer = null;
+            }
+            suppressTouchPlayClick = false;
+
+            if (zone === 'left') {
+              touchSeekAccum = touchSeekAccum <= 0 ? touchSeekAccum - 10 : -10;
+              const next = clamp((videoEl.currentTime || 0) - 10, 0, getDuration());
+              seekTo(next, {
+                showOsdText: `−${Math.abs(touchSeekAccum)} с`,
+                osdPosition: 'left',
+                announceText: `Перемотано на -10 секунд, поточний час ${formatTime(next)}`,
+              });
+            } else if (zone === 'right') {
+              touchSeekAccum = touchSeekAccum >= 0 ? touchSeekAccum + 10 : 10;
+              const next = clamp((videoEl.currentTime || 0) + 10, 0, getDuration());
+              seekTo(next, {
+                showOsdText: `+${touchSeekAccum} с`,
+                osdPosition: 'right',
+                announceText: `Перемотано на +10 секунд, поточний час ${formatTime(next)}`,
+              });
+            } else {
+              touchSeekAccum = 0;
+              toggleFullscreen();
+            }
+            return;
+          }
+
+          // Перший тап
+          lastTouchTapTime = now;
+          lastTouchTapZone = zone;
+          touchSeekAccum = 0;
+
+          if (suppressTouchPlayClick) {
+            suppressTouchPlayClick = false;
+            showControls();
+            return;
+          }
+
+          if (touchTapTimer) {
+            clearTimeout(touchTapTimer);
+            touchTapTimer = null;
+          }
+          touchTapTimer = window.setTimeout(() => {
+            touchTapTimer = null;
+            if (videoEl.paused) {
+              togglePlay();
+            } else if (dom.playerStage.dataset.controlsHidden === 'true') {
+              showControls();
+            } else if (!shouldKeepControlsVisible()) {
+              dom.playerStage.dataset.controlsHidden = 'true';
+            }
+          }, 280);
           return;
         }
+
+        // Миша: одинарний клік → Play/Pause (з розведенням від dblclick → Fullscreen)
         if (clickPlayTimer) {
           clearTimeout(clickPlayTimer);
           clickPlayTimer = null;
@@ -1857,6 +2225,7 @@ export function createPlayerController({ dom, store, renderer }) {
     videoEl.addEventListener(
       'dblclick',
       () => {
+        if (isTouchOrPen(lastPointerType)) return;
         suppressTouchPlayClick = false;
         if (clickPlayTimer) {
           clearTimeout(clickPlayTimer);
@@ -1901,8 +2270,8 @@ export function createPlayerController({ dom, store, renderer }) {
           return;
         }
 
-        const isHelpCombo =
-          event.key === '?' || (event.shiftKey && event.code === 'Slash');
+        // Фікс української Windows-розкладки: відкривати довідку ЛИШЕ за символом '?' (не Shift+Slash ',')
+        const isHelpCombo = event.key === '?';
         if (isHelpCombo) {
           event.preventDefault();
           dom.shortcutsDialog.showModal();
@@ -1944,6 +2313,10 @@ export function createPlayerController({ dom, store, renderer }) {
               return;
             case 'ArrowUp': {
               event.preventDefault();
+              if (isIosVolumeReadOnly) {
+                renderer.showOsd('Керуйте гучністю кнопками пристрою');
+                return;
+              }
               const { settings } = store.getState();
               const basePct = settings.muted ? 0 : Math.round(settings.volume * 100);
               setVolumePct(basePct + 5, { showOsd: true });
@@ -1951,6 +2324,10 @@ export function createPlayerController({ dom, store, renderer }) {
             }
             case 'ArrowDown': {
               event.preventDefault();
+              if (isIosVolumeReadOnly) {
+                renderer.showOsd('Керуйте гучністю кнопками пристрою');
+                return;
+              }
               const { settings } = store.getState();
               const basePct = settings.muted ? 0 : Math.round(settings.volume * 100);
               setVolumePct(basePct - 5, { showOsd: true });
@@ -2053,9 +2430,72 @@ export function createPlayerController({ dom, store, renderer }) {
   }
 
   // === Прив’язка елементів інтерфейсу ===
+  async function handleShareAction() {
+    const video = store.getCurrentVideo();
+    const shareTitle = video ? `${video.title} — Видиво` : 'Видиво — Український відеоплеєр';
+    const shareUrl = window.location.href;
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: shareTitle,
+          text: video?.description || 'Український відеоплеєр «Видиво»',
+          url: shareUrl,
+        });
+        return;
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+      }
+    }
+
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(shareUrl);
+      } else {
+        const tmp = document.createElement('textarea');
+        tmp.value = shareUrl;
+        tmp.setAttribute('readonly', '');
+        tmp.style.position = 'fixed';
+        tmp.style.opacity = '0';
+        document.body.appendChild(tmp);
+        tmp.select();
+        document.execCommand('copy');
+        tmp.remove();
+      }
+      renderer.showToast({ message: 'Посилання скопійовано!', type: 'success' });
+      renderer.announce('Посилання скопійовано в буфер обміну');
+    } catch {
+      renderer.showToast({
+        message: 'Не вдалося скопіювати посилання.',
+        type: 'error',
+      });
+    }
+  }
+
   function setupUiBindings() {
     dom.btnOpenFile.addEventListener('click', () => dom.fileVideoInput.click(), { signal: globalSignal });
     dom.btnAddSubtitles.addEventListener('click', () => dom.fileSubtitleInput.click(), { signal: globalSignal });
+    dom.btnHeaderTheme?.addEventListener(
+      'click',
+      (event) => {
+        const currentTheme = store.getState().settings.theme;
+        const systemDark = Boolean(mediaDarkQuery?.matches);
+        const currentlyDark =
+          currentTheme === 'dark' || (currentTheme === 'system' && systemDark);
+        const nextTheme = store.setTheme(currentlyDark ? 'light' : 'dark');
+        applyTheme(nextTheme, { announce: true });
+        blurOnMouseClick(event);
+      },
+      { signal: globalSignal },
+    );
+    dom.btnShare?.addEventListener(
+      'click',
+      (event) => {
+        handleShareAction();
+        blurOnMouseClick(event);
+      },
+      { signal: globalSignal },
+    );
     dom.btnSettingsAddSub.addEventListener(
       'click',
       () => {
@@ -2483,8 +2923,9 @@ export function createPlayerController({ dom, store, renderer }) {
     // Закладки та автоперехід у боковій панелі
     dom.btnQuickBookmark.addEventListener(
       'click',
-      () => {
+      (event) => {
         addBookmarkAtCurrent('', { fromQuickButton: true });
+        blurOnMouseClick(event);
       },
       { signal: globalSignal },
     );
@@ -2507,12 +2948,39 @@ export function createPlayerController({ dom, store, renderer }) {
       { signal: globalSignal },
     );
 
-    // Події активності для HUD Auto-Hide (hover + :focus-visible)
-    dom.playerStage.addEventListener('pointermove', () => showControls(), { signal: globalSignal });
-    dom.playerStage.addEventListener('pointerdown', () => showControls(), { signal: globalSignal });
+    // Події активності для HUD Auto-Hide (hover лише для pointer: fine + :focus-visible)
+    dom.playerStage.addEventListener(
+      'pointermove',
+      (event) => {
+        if (event.pointerType === 'mouse') showControls();
+      },
+      { signal: globalSignal },
+    );
+    dom.playerStage.addEventListener(
+      'pointerdown',
+      (event) => {
+        lastPointerType = event.pointerType || 'mouse';
+        if (!isTouchOrPen(lastPointerType)) {
+          showControls();
+        }
+      },
+      { signal: globalSignal },
+    );
     dom.playerStage.addEventListener('pointerleave', () => scheduleHideControls(), { signal: globalSignal });
-    dom.hudTop.addEventListener('pointerenter', () => showControls(true), { signal: globalSignal });
-    dom.hudBottom.addEventListener('pointerenter', () => showControls(true), { signal: globalSignal });
+    dom.hudTop.addEventListener(
+      'pointerenter',
+      () => {
+        if (canHover()) showControls(true);
+      },
+      { signal: globalSignal },
+    );
+    dom.hudBottom.addEventListener(
+      'pointerenter',
+      () => {
+        if (canHover()) showControls(true);
+      },
+      { signal: globalSignal },
+    );
     dom.hudTop.addEventListener('pointerleave', () => scheduleHideControls(), { signal: globalSignal });
     dom.hudBottom.addEventListener('pointerleave', () => scheduleHideControls(), { signal: globalSignal });
     dom.hudTop.addEventListener(
@@ -2619,9 +3087,29 @@ export function createPlayerController({ dom, store, renderer }) {
       { signal: globalSignal },
     );
 
+    document.addEventListener(
+      'visibilitychange',
+      () => {
+        if (document.hidden) {
+          saveCurrentPlaybackProgress(true);
+        }
+      },
+      { signal: globalSignal },
+    );
+
+    window.addEventListener(
+      'vydyvo:android-pip',
+      (event) => {
+        const active = Boolean(event?.detail?.active);
+        document.documentElement.dataset.androidPip = String(active);
+      },
+      { signal: globalSignal },
+    );
+
     window.addEventListener(
       'pagehide',
       () => {
+        saveCurrentPlaybackProgress(true);
         store.cleanupAllObjectUrls();
       },
       { signal: globalSignal },
@@ -2630,6 +3118,10 @@ export function createPlayerController({ dom, store, renderer }) {
 
   // === Ініціалізація та очищення (L-6) ===
   function init() {
+    if (isIosVolumeReadOnly) {
+      document.documentElement.classList.add('is-ios-volume');
+    }
+
     const state = store.getState();
     applyTheme(state.settings.theme, { announce: false });
     renderer.renderVolume(state.settings);
@@ -2644,12 +3136,14 @@ export function createPlayerController({ dom, store, renderer }) {
     setupVideoEvents();
     setupUiBindings();
     setupKeyboardShortcuts();
+    setupMediaSessionHandlers();
 
     refreshPlaylistUI();
     loadCurrentVideo({ autoplay: false });
   }
 
   function destroy() {
+    saveCurrentPlaybackProgress(true);
     controllerAbort.abort();
     tracksAbortController?.abort();
     stopABMonitor();
@@ -2658,6 +3152,7 @@ export function createPlayerController({ dom, store, renderer }) {
     if (hideHudTimer) clearTimeout(hideHudTimer);
     if (highlightBookmarkTimer) clearTimeout(highlightBookmarkTimer);
     if (clickPlayTimer) clearTimeout(clickPlayTimer);
+    if (touchTapTimer) clearTimeout(touchTapTimer);
     store.cleanupAllObjectUrls();
   }
 
@@ -2666,5 +3161,6 @@ export function createPlayerController({ dom, store, renderer }) {
     destroy,
     loadCurrentVideo,
     togglePlay,
+    openExternalMedia,
   };
 }

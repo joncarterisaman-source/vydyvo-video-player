@@ -1,7 +1,10 @@
 package ua.vydyvo.player
 
+import android.content.ContentResolver
 import android.content.res.AssetFileDescriptor
 import android.content.res.AssetManager
+import android.net.Uri
+import android.provider.OpenableColumns
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
@@ -11,28 +14,39 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
 import java.nio.charset.StandardCharsets
 import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Lightweight loopback-only HTTP/1.1 server serving packaged web assets from
- * AssetManager ("www/...") with full HTTP 206 Partial Content support for
- * smooth MP4 scrubbing and strict path traversal protection.
+ * AssetManager ("www/...") and registered external content:// / file:// URIs
+ * ("/__content/<token>") with full HTTP 206 Partial Content support for smooth
+ * video scrubbing and strict path traversal protection.
+ *
+ * Binds to deterministic preferred port 41733 (with SO_REUSEADDR) so WebView
+ * keeps a stable origin and preserves localStorage across restarts, falling
+ * back to an ephemeral port (0) only if 41733 is already occupied.
  */
 class LocalMediaServer(
     private val assetManager: AssetManager,
-    private val assetRoot: String = "www"
+    private val contentResolver: ContentResolver,
+    private val assetRoot: String = "www",
+    private val preferredPort: Int = PREFERRED_PORT
 ) {
     private var serverSocket: ServerSocket? = null
     private var acceptThread: Thread? = null
     private var executor: ExecutorService? = null
     private val running = AtomicBoolean(false)
+    private val externalUris = ConcurrentHashMap<String, Uri>()
 
     val port: Int
         get() = serverSocket?.localPort ?: -1
@@ -45,7 +59,7 @@ class LocalMediaServer(
         if (!running.compareAndSet(false, true)) return
 
         val loopback = InetAddress.getByName("127.0.0.1")
-        val socket = ServerSocket(0, 50, loopback)
+        val socket = bindServerSocket(loopback)
         serverSocket = socket
 
         val pool = Executors.newCachedThreadPool { runnable ->
@@ -71,6 +85,29 @@ class LocalMediaServer(
         }
     }
 
+    private fun bindServerSocket(loopback: InetAddress): ServerSocket {
+        if (preferredPort > 0) {
+            try {
+                return ServerSocket().apply {
+                    reuseAddress = true
+                    bind(InetSocketAddress(loopback, preferredPort), 50)
+                }
+            } catch (_: IOException) {
+                // Preferred port is busy; fall back to ephemeral port 0
+            }
+        }
+        return ServerSocket().apply {
+            reuseAddress = true
+            bind(InetSocketAddress(loopback, 0), 50)
+        }
+    }
+
+    fun registerExternalUri(uri: Uri): String {
+        val token = UUID.randomUUID().toString().replace("-", "")
+        externalUris[token] = uri
+        return "$CONTENT_ROUTE_PREFIX$token"
+    }
+
     fun stop() {
         if (!running.compareAndSet(true, false)) return
         try {
@@ -82,6 +119,7 @@ class LocalMediaServer(
         executor?.shutdownNow()
         executor = null
         acceptThread = null
+        externalUris.clear()
     }
 
     private fun handleClient(socket: Socket) {
@@ -121,6 +159,17 @@ class LocalMediaServer(
                     return
                 }
 
+                val pathOnly = rawTarget.substringBefore('#').substringBefore('?')
+                if (pathOnly.startsWith(CONTENT_ROUTE_PREFIX)) {
+                    serveExternalContent(
+                        rawPath = pathOnly,
+                        rangeHeader = headers["range"],
+                        headOnly = method == "HEAD",
+                        output = output
+                    )
+                    return
+                }
+
                 val assetPath = resolveSafeAssetPath(rawTarget)
                 if (assetPath == null) {
                     sendTextError(output, 403, "Forbidden", "Forbidden path")
@@ -137,6 +186,215 @@ class LocalMediaServer(
                 // Client closed connection early (normal during video seeking)
             }
         }
+    }
+
+    private fun serveExternalContent(
+        rawPath: String,
+        rangeHeader: String?,
+        headOnly: Boolean,
+        output: OutputStream
+    ) {
+        val token = rawPath.removePrefix(CONTENT_ROUTE_PREFIX)
+        if (token.isEmpty() || !TOKEN_REGEX.matches(token)) {
+            sendTextError(output, 403, "Forbidden", "Invalid content token")
+            return
+        }
+
+        val uri = externalUris[token]
+        if (uri == null) {
+            sendTextError(output, 404, "Not Found", "External media not found")
+            return
+        }
+
+        val mimeType = resolveExternalMimeType(uri)
+
+        // Primary path: AssetFileDescriptor gives exact length and O(1) random access for Range 206
+        val afd: AssetFileDescriptor? = try {
+            contentResolver.openAssetFileDescriptor(uri, "r")
+        } catch (_: FileNotFoundException) {
+            null
+        } catch (_: SecurityException) {
+            sendTextError(output, 403, "Forbidden", "Read permission denied for URI")
+            return
+        } catch (_: Exception) {
+            null
+        }
+
+        if (afd != null) {
+            afd.use { descriptor ->
+                val totalLength = resolveDescriptorLength(uri, descriptor)
+                if (totalLength > 0L) {
+                    val range = resolveByteRange(rangeHeader, totalLength)
+                    if (range == ByteRange.Unsatisfiable) {
+                        sendRangeNotSatisfiable(output, totalLength)
+                        return
+                    }
+                    if (range is ByteRange.Partial) {
+                        val contentLength = range.end - range.start + 1L
+                        writeHeaders(
+                            output = output,
+                            statusCode = 206,
+                            statusText = "Partial Content",
+                            mimeType = mimeType,
+                            contentLength = contentLength,
+                            contentRange = "bytes ${range.start}-${range.end}/$totalLength"
+                        )
+                        output.flush()
+                        if (!headOnly) {
+                            streamFromDescriptorOrSkip(descriptor, range.start, contentLength, output)
+                        }
+                    } else {
+                        writeHeaders(
+                            output = output,
+                            statusCode = 200,
+                            statusText = "OK",
+                            mimeType = mimeType,
+                            contentLength = totalLength,
+                            contentRange = null
+                        )
+                        output.flush()
+                        if (!headOnly) {
+                            streamFromDescriptorOrSkip(descriptor, 0L, totalLength, output)
+                        }
+                    }
+                } else {
+                    // Unknown length provider: stream without Content-Length
+                    writeUnknownLengthHeaders(output, mimeType)
+                    output.flush()
+                    if (!headOnly) {
+                        descriptor.createInputStream().use { stream ->
+                            copyStream(stream, output, Long.MAX_VALUE)
+                        }
+                    }
+                }
+            }
+            return
+        }
+
+        // Fallback path: ContentResolver.openInputStream(uri)
+        val totalLength = queryContentSize(uri)
+        val inputStream: InputStream = try {
+            contentResolver.openInputStream(uri)
+                ?: run {
+                    sendTextError(output, 404, "Not Found", "Unable to open media stream")
+                    return
+                }
+        } catch (_: FileNotFoundException) {
+            sendTextError(output, 404, "Not Found", "Media file not found")
+            return
+        } catch (_: SecurityException) {
+            sendTextError(output, 403, "Forbidden", "Read permission denied for URI")
+            return
+        }
+
+        inputStream.use { stream ->
+            if (totalLength > 0L) {
+                val range = resolveByteRange(rangeHeader, totalLength)
+                if (range == ByteRange.Unsatisfiable) {
+                    sendRangeNotSatisfiable(output, totalLength)
+                    return
+                }
+                if (range is ByteRange.Partial) {
+                    val contentLength = range.end - range.start + 1L
+                    writeHeaders(
+                        output = output,
+                        statusCode = 206,
+                        statusText = "Partial Content",
+                        mimeType = mimeType,
+                        contentLength = contentLength,
+                        contentRange = "bytes ${range.start}-${range.end}/$totalLength"
+                    )
+                    output.flush()
+                    if (!headOnly) {
+                        skipFully(stream, range.start)
+                        copyStream(stream, output, contentLength)
+                    }
+                } else {
+                    writeHeaders(
+                        output = output,
+                        statusCode = 200,
+                        statusText = "OK",
+                        mimeType = mimeType,
+                        contentLength = totalLength,
+                        contentRange = null
+                    )
+                    output.flush()
+                    if (!headOnly) {
+                        copyStream(stream, output, totalLength)
+                    }
+                }
+            } else {
+                writeUnknownLengthHeaders(output, mimeType)
+                output.flush()
+                if (!headOnly) {
+                    copyStream(stream, output, Long.MAX_VALUE)
+                }
+            }
+        }
+    }
+
+    private fun resolveDescriptorLength(uri: Uri, descriptor: AssetFileDescriptor): Long {
+        if (descriptor.length >= 0L) {
+            return descriptor.length
+        }
+        val declared = descriptor.declaredLength
+        if (declared >= 0L) {
+            return declared
+        }
+        val queried = queryContentSize(uri)
+        if (queried > 0L) {
+            return queried
+        }
+        return try {
+            val channelSize = FileInputStream(descriptor.fileDescriptor).channel.size()
+            val adjusted = channelSize - descriptor.startOffset
+            if (adjusted > 0L) adjusted else -1L
+        } catch (_: IOException) {
+            -1L
+        }
+    }
+
+    private fun queryContentSize(uri: Uri): Long {
+        return try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                val idx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (idx >= 0 && cursor.moveToFirst() && !cursor.isNull(idx)) {
+                    cursor.getLong(idx)
+                } else {
+                    -1L
+                }
+            } ?: -1L
+        } catch (_: Exception) {
+            -1L
+        }
+    }
+
+    private fun resolveExternalMimeType(uri: Uri): String {
+        val resolverType = try {
+            contentResolver.getType(uri)
+        } catch (_: Exception) {
+            null
+        }
+        if (!resolverType.isNullOrBlank() && resolverType != "application/octet-stream") {
+            return resolverType
+        }
+
+        val displayName = try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+            }
+        } catch (_: Exception) {
+            null
+        } ?: uri.lastPathSegment
+
+        if (!displayName.isNullOrBlank()) {
+            val guessed = resolveMimeType(displayName)
+            if (guessed != "application/octet-stream") {
+                return guessed
+            }
+        }
+        return "video/mp4"
     }
 
     private fun serveAsset(
@@ -240,6 +498,24 @@ class LocalMediaServer(
         }
     }
 
+    private fun streamFromDescriptorOrSkip(
+        descriptor: AssetFileDescriptor,
+        offset: Long,
+        length: Long,
+        output: OutputStream
+    ) {
+        if (length <= 0L) return
+        try {
+            streamFromDescriptor(descriptor, offset, length, output)
+        } catch (_: IOException) {
+            // Non-seekable pipe-backed ContentProvider fallback
+            descriptor.createInputStream().use { stream ->
+                skipFully(stream, offset)
+                copyStream(stream, output, length)
+            }
+        }
+    }
+
     private fun streamFromDescriptor(
         descriptor: AssetFileDescriptor,
         offset: Long,
@@ -263,6 +539,36 @@ class LocalMediaServer(
         }
     }
 
+    private fun skipFully(input: InputStream, bytesToSkip: Long) {
+        var remaining = bytesToSkip
+        val discard = ByteArray(8192)
+        while (remaining > 0L) {
+            val skipped = input.skip(remaining)
+            if (skipped > 0L) {
+                remaining -= skipped
+            } else {
+                val read = input.read(discard, 0, minOf(discard.size.toLong(), remaining).toInt())
+                if (read <= 0) break
+                remaining -= read
+            }
+        }
+    }
+
+    private fun copyStream(input: InputStream, output: OutputStream, maxBytes: Long) {
+        val buffer = ByteArray(IO_BUFFER_SIZE)
+        var remaining = maxBytes
+        while (remaining > 0L) {
+            val toRead = minOf(buffer.size.toLong(), remaining).toInt()
+            val read = input.read(buffer, 0, toRead)
+            if (read <= 0) break
+            output.write(buffer, 0, read)
+            if (maxBytes != Long.MAX_VALUE) {
+                remaining -= read
+            }
+        }
+        output.flush()
+    }
+
     private sealed class ByteRange {
         data object Full : ByteRange()
         data class Partial(val start: Long, val end: Long) : ByteRange()
@@ -279,7 +585,6 @@ class LocalMediaServer(
         }
 
         val spec = trimmed.substring(6).trim()
-        // Reject multi-range specs or malformed strings
         if (spec.isEmpty() || spec.contains(',')) {
             return ByteRange.Unsatisfiable
         }
@@ -294,7 +599,6 @@ class LocalMediaServer(
         val end: Long
 
         if (startPart.isEmpty()) {
-            // Suffix byte range: bytes=-N
             val suffix = endPart.toLongOrNull() ?: return ByteRange.Unsatisfiable
             if (suffix <= 0L) return ByteRange.Unsatisfiable
             start = maxOf(0L, totalLength - suffix)
@@ -377,8 +681,13 @@ class LocalMediaServer(
             lower.endsWith(".json") -> "application/json; charset=utf-8"
             lower.endsWith(".webmanifest") -> "application/manifest+json; charset=utf-8"
             lower.endsWith(".mp4") || lower.endsWith(".m4v") -> "video/mp4"
+            lower.endsWith(".mov") -> "video/quicktime"
+            lower.endsWith(".mkv") -> "video/x-matroska"
             lower.endsWith(".webm") -> "video/webm"
             lower.endsWith(".ogg") || lower.endsWith(".ogv") -> "video/ogg"
+            lower.endsWith(".3gp") -> "video/3gpp"
+            lower.endsWith(".avi") -> "video/x-msvideo"
+            lower.endsWith(".ts") || lower.endsWith(".m2ts") -> "video/mp2t"
             lower.endsWith(".vtt") -> "text/vtt; charset=utf-8"
             lower.endsWith(".srt") -> "text/plain; charset=utf-8"
             lower.endsWith(".jpg") || lower.endsWith(".jpeg") -> "image/jpeg"
@@ -407,6 +716,17 @@ class LocalMediaServer(
             sb.append("Content-Range: ").append(contentRange).append("\r\n")
         }
         sb.append("Content-Length: ").append(contentLength).append("\r\n")
+        sb.append("Cache-Control: no-cache\r\n")
+        sb.append("X-Content-Type-Options: nosniff\r\n")
+        sb.append("Connection: close\r\n")
+        sb.append("\r\n")
+        output.write(sb.toString().toByteArray(StandardCharsets.US_ASCII))
+    }
+
+    private fun writeUnknownLengthHeaders(output: OutputStream, mimeType: String) {
+        val sb = StringBuilder(192)
+        sb.append("HTTP/1.1 200 OK\r\n")
+        sb.append("Content-Type: ").append(mimeType).append("\r\n")
         sb.append("Cache-Control: no-cache\r\n")
         sb.append("X-Content-Type-Options: nosniff\r\n")
         sb.append("Connection: close\r\n")
@@ -465,6 +785,9 @@ class LocalMediaServer(
     }
 
     companion object {
+        const val PREFERRED_PORT = 41733
+        private const val CONTENT_ROUTE_PREFIX = "/__content/"
+        private val TOKEN_REGEX = Regex("^[a-fA-F0-9]{16,64}$")
         private const val IO_BUFFER_SIZE = 64 * 1024
         private const val SOCKET_TIMEOUT_MS = 15_000
         private const val MAX_HEADERS = 64

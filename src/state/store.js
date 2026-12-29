@@ -1,6 +1,7 @@
 /**
  * Централізоване сховище стану відеоплеєра «Видиво»:
- * плейлист, закладки, A–B цикл, доріжки субтитрів, налаштування та керування ObjectURL.
+ * плейлист, закладки, автозбереження позиції (Resume Playback), A–B цикл,
+ * доріжки субтитрів, налаштування та керування ObjectURL.
  */
 
 import { defaultStorage } from '../utils/storage.js';
@@ -11,8 +12,10 @@ export const STORAGE_KEYS = {
   THEME: 'vydyvo-theme',
   SETTINGS: 'vydyvo-settings',
   BOOKMARKS: 'vydyvo-bookmarks',
+  PROGRESS: 'vydyvo-progress',
 };
 
+export const MAX_PROGRESS_ENTRIES = 50;
 export const PLAYBACK_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -20,6 +23,7 @@ const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 export const BUILTIN_VIDEOS = [
   {
     id: 'builtin-carpathians',
+    storageKey: 'builtin-carpathians',
     title: 'Карпати на світанку',
     description:
       'Ранковий туман у смерекових долинах та перші промені сонця над вершинами українських Карпат.',
@@ -49,6 +53,7 @@ export const BUILTIN_VIDEOS = [
   },
   {
     id: 'builtin-kyiv',
+    storageKey: 'builtin-kyiv',
     title: 'Вечірній Київ: вогні Дніпра',
     description:
       'Панорама вечірньої столиці, сутінки над Дніпром, вогні мостів і золоті бані київських пагорбів.',
@@ -78,6 +83,7 @@ export const BUILTIN_VIDEOS = [
   },
   {
     id: 'builtin-steppe',
+    storageKey: 'builtin-steppe',
     title: 'Степові обрії України',
     description:
       'Безкраї золоті поля пшениці та соняшників під чистим блакитним небом у вечірній годині.',
@@ -132,6 +138,31 @@ function generateId(prefix) {
 }
 
 /**
+ * Формує стабільний ключ для збереження прогресу та закладок відео.
+ * Для локальних файлів використовує `name + size` (якщо доступно), щоб прогрес і закладки
+ * відновлювалися при повторному відкритті того самого файлу.
+ * @param {{ id?: string, storageKey?: string, sourceType?: string, src?: string, fileName?: string, fileSize?: number, title?: string } | null} video
+ * @returns {string}
+ */
+export function getStableVideoKey(video) {
+  if (!video) return '';
+  if (typeof video.storageKey === 'string' && video.storageKey && !FORBIDDEN_KEYS.has(video.storageKey)) {
+    return video.storageKey;
+  }
+  if (video.sourceType === 'local') {
+    const name = typeof video.fileName === 'string' ? video.fileName.trim() : '';
+    const size = Number(video.fileSize);
+    if (name && Number.isFinite(size) && size >= 0) {
+      return `local:${name}:${Math.floor(size)}`;
+    }
+  }
+  if (video.sourceType === 'url' && typeof video.src === 'string' && video.src) {
+    return `url:${video.src}`;
+  }
+  return typeof video.id === 'string' ? video.id : '';
+}
+
+/**
  * Безпечно валідує та очищає словник закладок із localStorage (захист від null, NaN, __proto__).
  * @param {unknown} raw
  * @returns {Record<string, Array<{ id: string, time: number, note: string }>>}
@@ -173,6 +204,44 @@ function sanitizeBookmarksMap(raw) {
       validEntries.sort((a, b) => a.time - b.time);
       clean[key] = validEntries;
     }
+  }
+
+  return clean;
+}
+
+/**
+ * Безпечно валідує словник позицій перегляду (vydyvo-progress, до MAX_PROGRESS_ENTRIES записів).
+ * @param {unknown} raw
+ * @returns {Record<string, { time: number, duration: number, updatedAt: number }>}
+ */
+function sanitizeProgressMap(raw) {
+  const clean = Object.create(null);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return clean;
+  }
+
+  const pairs = [];
+  for (const key of Object.keys(raw)) {
+    if (!key || FORBIDDEN_KEYS.has(key)) continue;
+    const entry = raw[key];
+    if (!entry || typeof entry !== 'object') continue;
+    const time = Number(entry.time);
+    const duration = Number(entry.duration ?? 0);
+    const updatedAt = Number(entry.updatedAt ?? 0);
+    if (!Number.isFinite(time) || time < 0) continue;
+    pairs.push([
+      key,
+      {
+        time: Number(time.toFixed(2)),
+        duration: Number.isFinite(duration) && duration >= 0 ? Number(duration.toFixed(2)) : 0,
+        updatedAt: Number.isFinite(updatedAt) && updatedAt >= 0 ? updatedAt : 0,
+      },
+    ]);
+  }
+
+  pairs.sort((a, b) => b[1].updatedAt - a[1].updatedAt);
+  for (const [k, v] of pairs.slice(0, MAX_PROGRESS_ENTRIES)) {
+    clean[k] = v;
   }
 
   return clean;
@@ -258,6 +327,9 @@ export function createStore(options = {}) {
   const savedBookmarksRaw = storage.getJson(STORAGE_KEYS.BOOKMARKS, null);
   const bookmarksByVideo = sanitizeBookmarksMap(savedBookmarksRaw);
 
+  const savedProgressRaw = storage.getJson(STORAGE_KEYS.PROGRESS, null);
+  const progressByVideo = sanitizeProgressMap(savedProgressRaw);
+
   const playlist = cloneBuiltinVideos();
   if (!settings.subtitlesEnabled) {
     for (const v of playlist) {
@@ -273,6 +345,7 @@ export function createStore(options = {}) {
     currentVideoId: playlist[0]?.id || null,
     settings,
     bookmarksByVideo,
+    progressByVideo,
     abLoop: { a: null, b: null },
   };
 
@@ -291,6 +364,19 @@ export function createStore(options = {}) {
 
   function persistBookmarks() {
     storage.setJson(STORAGE_KEYS.BOOKMARKS, state.bookmarksByVideo);
+  }
+
+  function persistProgress() {
+    storage.setJson(STORAGE_KEYS.PROGRESS, state.progressByVideo);
+  }
+
+  function trimProgressLimit() {
+    const keys = Object.keys(state.progressByVideo);
+    if (keys.length <= MAX_PROGRESS_ENTRIES) return;
+    keys.sort((a, b) => (state.progressByVideo[b]?.updatedAt || 0) - (state.progressByVideo[a]?.updatedAt || 0));
+    for (const oldKey of keys.slice(MAX_PROGRESS_ENTRIES)) {
+      delete state.progressByVideo[oldKey];
+    }
   }
 
   function safeRevoke(url) {
@@ -373,25 +459,40 @@ export function createStore(options = {}) {
 
     /**
      * Додає локальний відеофайл (або кілька) до плейлиста й обирає перший доданий.
-     * @param {Array<{ title: string, src: string, isObjectUrl?: boolean, duration?: number | null }>} entries
+     * Підтримує опційні fileName + fileSize для стабільного ключа прогресу й закладок.
+     * @param {Array<{ title: string, src: string, isObjectUrl?: boolean, duration?: number | null, fileName?: string, fileSize?: number }>} entries
      */
     addLocalVideos(entries) {
       if (!Array.isArray(entries) || entries.length === 0) return [];
-      const created = entries.map((entry) => ({
-        id: generateId('local'),
-        title: String(entry.title || 'Локальне відео').trim() || 'Локальне відео',
-        description: 'Локальний відеофайл, відкритий із вашого пристрою.',
-        src: entry.src,
-        poster: '',
-        duration: Number.isFinite(entry.duration) ? entry.duration : null,
-        sourceType: 'local',
-        sourceLabel: 'Локальний файл',
-        removable: true,
-        isObjectUrl: entry.isObjectUrl !== false,
-        chapters: [],
-        subtitles: [],
-        activeSubtitleId: null,
-      }));
+      const created = entries.map((entry) => {
+        const id = generateId('local');
+        const fileName = typeof entry.fileName === 'string' ? entry.fileName.trim() : '';
+        const fileSize = Number(entry.fileSize);
+        const hasStableFileId = Boolean(fileName && Number.isFinite(fileSize) && fileSize >= 0);
+        const storageKey = hasStableFileId
+          ? `local:${fileName}:${Math.floor(fileSize)}`
+          : id;
+
+        return {
+          id,
+          storageKey,
+          hasStableStorageKey: hasStableFileId,
+          fileName: fileName || undefined,
+          fileSize: hasStableFileId ? Math.floor(fileSize) : undefined,
+          title: String(entry.title || 'Локальне відео').trim() || 'Локальне відео',
+          description: 'Локальний відеофайл, відкритий із вашого пристрою.',
+          src: entry.src,
+          poster: '',
+          duration: Number.isFinite(entry.duration) ? entry.duration : null,
+          sourceType: 'local',
+          sourceLabel: 'Локальний файл',
+          removable: true,
+          isObjectUrl: entry.isObjectUrl !== false,
+          chapters: [],
+          subtitles: [],
+          activeSubtitleId: null,
+        };
+      });
 
       state.playlist.push(...created);
       state.currentVideoId = created[0].id;
@@ -411,8 +512,11 @@ export function createStore(options = {}) {
         return null;
       }
 
+      const id = generateId('url');
       const item = {
-        id: generateId('url'),
+        id,
+        storageKey: `url:${check.url}`,
+        hasStableStorageKey: true,
         title: String(title || 'Відео за посиланням').trim() || 'Відео за посиланням',
         description: 'Відео, відкрите за прямим мережевим посиланням.',
         src: check.url,
@@ -482,16 +586,23 @@ export function createStore(options = {}) {
     },
 
     /**
-     * Остаточно звільняє ObjectURL видаленого відео, його субтитрів та закладок (B-3, M-10).
+     * Остаточно звільняє ObjectURL видаленого відео, його субтитрів та тимчасових закладок (B-3, M-10).
+     * Для файлів із нестабільним ID також прибирає осиротілі закладки з localStorage.
      * @param {object} video
      */
     finalizeRemovedVideo(video) {
       if (!video) return;
       pendingRemovalVideos.delete(video);
       revokeVideoResources(video);
-      if (video.id && !FORBIDDEN_KEYS.has(video.id) && Object.hasOwn(state.bookmarksByVideo, video.id)) {
-        delete state.bookmarksByVideo[video.id];
-        persistBookmarks();
+      if (!video.hasStableStorageKey && video.id && !FORBIDDEN_KEYS.has(video.id)) {
+        if (Object.hasOwn(state.bookmarksByVideo, video.id)) {
+          delete state.bookmarksByVideo[video.id];
+          persistBookmarks();
+        }
+        if (Object.hasOwn(state.progressByVideo, video.id)) {
+          delete state.progressByVideo[video.id];
+          persistProgress();
+        }
       }
     },
 
@@ -572,11 +683,48 @@ export function createStore(options = {}) {
       return { toggled: true, activeTrack: target };
     },
 
+    // === Автозбереження позиції (Resume Playback, v1.1.0) ===
+    getSavedProgress(videoKey) {
+      if (!videoKey || FORBIDDEN_KEYS.has(videoKey)) return null;
+      return Object.hasOwn(state.progressByVideo, videoKey)
+        ? { ...state.progressByVideo[videoKey] }
+        : null;
+    },
+
+    saveProgress(videoKey, timeSeconds, durationSeconds = 0) {
+      if (!videoKey || FORBIDDEN_KEYS.has(videoKey)) return false;
+      if (!Number.isFinite(timeSeconds) || timeSeconds < 0) return false;
+      const safeDuration =
+        Number.isFinite(durationSeconds) && durationSeconds > 0
+          ? Number(durationSeconds.toFixed(2))
+          : 0;
+      const safeTime = safeDuration > 0
+        ? Number(clamp(timeSeconds, 0, safeDuration).toFixed(2))
+        : Number(timeSeconds.toFixed(2));
+
+      state.progressByVideo[videoKey] = {
+        time: safeTime,
+        duration: safeDuration,
+        updatedAt: Date.now(),
+      };
+      trimProgressLimit();
+      persistProgress();
+      return true;
+    },
+
+    clearProgress(videoKey) {
+      if (!videoKey || FORBIDDEN_KEYS.has(videoKey)) return false;
+      if (!Object.hasOwn(state.progressByVideo, videoKey)) return false;
+      delete state.progressByVideo[videoKey];
+      persistProgress();
+      return true;
+    },
+
     // === Закладки ===
-    getBookmarks(videoId) {
-      if (!videoId || FORBIDDEN_KEYS.has(videoId)) return [];
-      const list = Object.hasOwn(state.bookmarksByVideo, videoId)
-        ? state.bookmarksByVideo[videoId]
+    getBookmarks(videoKey) {
+      if (!videoKey || FORBIDDEN_KEYS.has(videoKey)) return [];
+      const list = Object.hasOwn(state.bookmarksByVideo, videoKey)
+        ? state.bookmarksByVideo[videoKey]
         : null;
       if (!Array.isArray(list)) return [];
       return [...list].sort((a, b) => a.time - b.time);
@@ -585,21 +733,21 @@ export function createStore(options = {}) {
     /**
      * Додає закладку на вказаний час (ціла секунда).
      * Якщо нотатка порожня і на цю ж секунду вже існує порожня закладка — не створює дублікат.
-     * @param {string} videoId
+     * @param {string} videoKey
      * @param {number} timeSeconds
      * @param {string} [note]
      * @returns {{ status: 'added' | 'duplicate', bookmark: { id: string, time: number, note: string } }}
      */
-    addBookmark(videoId, timeSeconds, note = '') {
+    addBookmark(videoKey, timeSeconds, note = '') {
       const wholeSecond = Math.max(0, Math.floor(Number.isFinite(timeSeconds) ? timeSeconds : 0));
       const cleanNote = String(note || '').trim().slice(0, 120);
 
-      if (!Object.hasOwn(state.bookmarksByVideo, videoId) || !Array.isArray(state.bookmarksByVideo[videoId])) {
-        state.bookmarksByVideo[videoId] = [];
+      if (!Object.hasOwn(state.bookmarksByVideo, videoKey) || !Array.isArray(state.bookmarksByVideo[videoKey])) {
+        state.bookmarksByVideo[videoKey] = [];
       }
 
       if (!cleanNote) {
-        const duplicate = state.bookmarksByVideo[videoId].find(
+        const duplicate = state.bookmarksByVideo[videoKey].find(
           (item) => Math.floor(item.time) === wholeSecond && !item.note,
         );
         if (duplicate) {
@@ -612,16 +760,16 @@ export function createStore(options = {}) {
         time: wholeSecond,
         note: cleanNote,
       };
-      state.bookmarksByVideo[videoId].push(bookmark);
-      state.bookmarksByVideo[videoId].sort((a, b) => a.time - b.time);
+      state.bookmarksByVideo[videoKey].push(bookmark);
+      state.bookmarksByVideo[videoKey].sort((a, b) => a.time - b.time);
       persistBookmarks();
       notify('bookmarks-updated');
       return { status: 'added', bookmark };
     },
 
-    removeBookmark(videoId, bookmarkId) {
-      if (!Object.hasOwn(state.bookmarksByVideo, videoId)) return null;
-      const list = state.bookmarksByVideo[videoId];
+    removeBookmark(videoKey, bookmarkId) {
+      if (!Object.hasOwn(state.bookmarksByVideo, videoKey)) return null;
+      const list = state.bookmarksByVideo[videoKey];
       if (!Array.isArray(list)) return null;
       const idx = list.findIndex((item) => item.id === bookmarkId);
       if (idx === -1) return null;
@@ -631,16 +779,16 @@ export function createStore(options = {}) {
       return removed;
     },
 
-    restoreBookmark(videoId, bookmark) {
+    restoreBookmark(videoKey, bookmark) {
       if (!bookmark || typeof bookmark.id !== 'string') return false;
-      if (!Object.hasOwn(state.bookmarksByVideo, videoId) || !Array.isArray(state.bookmarksByVideo[videoId])) {
-        state.bookmarksByVideo[videoId] = [];
+      if (!Object.hasOwn(state.bookmarksByVideo, videoKey) || !Array.isArray(state.bookmarksByVideo[videoKey])) {
+        state.bookmarksByVideo[videoKey] = [];
       }
-      if (state.bookmarksByVideo[videoId].some((item) => item.id === bookmark.id)) {
+      if (state.bookmarksByVideo[videoKey].some((item) => item.id === bookmark.id)) {
         return false;
       }
-      state.bookmarksByVideo[videoId].push(bookmark);
-      state.bookmarksByVideo[videoId].sort((a, b) => a.time - b.time);
+      state.bookmarksByVideo[videoKey].push(bookmark);
+      state.bookmarksByVideo[videoKey].sort((a, b) => a.time - b.time);
       persistBookmarks();
       notify('bookmarks-updated');
       return true;

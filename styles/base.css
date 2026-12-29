@@ -126,6 +126,14 @@ svg {
   gap: var(--space-2);
 }
 
+.btn-website-link {
+  text-decoration: none;
+}
+
+html[data-native="true"] #link-website {
+  display: none;
+}
+
 /* === Кнопки інтерфейсу === */
 .btn-primary,
 .btn-secondary,
@@ -190,7 +198,7 @@ svg {
   font-size: var(--text-sm);
 }
 
-/* === Робоча область (3 уніфіковані брейкпоїнти + safe-area) === */
+/* === Робоча область (адаптивна сітка + iPad landscape 1024px + safe-area) === */
 .workspace {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 360px;
@@ -199,6 +207,14 @@ svg {
   margin: 0 auto;
   padding: var(--space-4) max(var(--space-6), env(safe-area-inset-right, 0px)) calc(var(--space-6) + env(safe-area-inset-bottom, 0px)) max(var(--space-6), env(safe-area-inset-left, 0px));
   align-items: start;
+}
+
+@media (max-width: 1199px) and (min-width: 1024px) {
+  .workspace {
+    grid-template-columns: minmax(0, 1fr) 320px;
+    gap: var(--space-4);
+    padding: var(--space-3) max(var(--space-4), env(safe-area-inset-right, 0px)) calc(var(--space-5) + env(safe-area-inset-bottom, 0px)) max(var(--space-4), env(safe-area-inset-left, 0px));
+  }
 }
 
 @media (min-width: 1440px) {
@@ -247,8 +263,8 @@ svg {
   }
 }
 
-/* === Планшет / iPad (640px – 1099px) === */
-@media (max-width: 1099px) {
+/* === Планшет / iPad портрет (640px – 1023px) === */
+@media (max-width: 1023px) {
   .workspace {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-4);
@@ -260,8 +276,8 @@ svg {
   }
 }
 
-/* === Компактні підписи у шапці на < 768px === */
-@media (max-width: 767px) {
+/* === Компактні підписи у шапці на < 860px === */
+@media (max-width: 859px) {
   .header-actions .btn-label {
     position: absolute;
     width: 1px;
@@ -287,9 +303,15 @@ svg {
   .app-header {
     min-height: calc(52px + env(safe-area-inset-top, 0px));
     padding: env(safe-area-inset-top, 0px) max(var(--space-3), env(safe-area-inset-right, 0px)) 0 max(var(--space-3), env(safe-area-inset-left, 0px));
+    gap: var(--space-2);
   }
 
-  #btn-add-subtitles {
+  .header-actions {
+    gap: 6px;
+  }
+
+  #btn-add-subtitles,
+  #link-website {
     display: none;
   }
 
@@ -304,6 +326,38 @@ svg {
 
   .btn-compact {
     min-height: var(--hit-mobile);
+  }
+}
+
+@media (max-width: 379px) {
+  .header-actions {
+    gap: 4px;
+  }
+
+  .header-actions .btn-secondary,
+  .header-actions .btn-icon-only {
+    width: 40px;
+    min-width: 40px;
+  }
+}
+
+/* === Ландшафт смартфонів (iPhone 11 896×414, Android 851×393): компактна шапка === */
+@media (max-height: 500px) and (orientation: landscape) {
+  .app-header {
+    min-height: calc(40px + env(safe-area-inset-top, 0px));
+    padding: env(safe-area-inset-top, 0px) max(var(--space-3), env(safe-area-inset-right, 0px)) 2px max(var(--space-3), env(safe-area-inset-left, 0px));
+  }
+
+  .header-actions .btn-secondary,
+  .header-actions .btn-icon-only {
+    min-height: 36px;
+    height: 36px;
+  }
+
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0 env(safe-area-inset-right, 0px) calc(var(--space-4) + env(safe-area-inset-bottom, 0px)) env(safe-area-inset-left, 0px);
+    gap: var(--space-2);
   }
 }
 

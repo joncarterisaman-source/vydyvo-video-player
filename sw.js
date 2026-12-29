@@ -1,10 +1,10 @@
 /**
- * Service Worker для офлайн-кешування оболонки відеоплеєра «Видиво».
+ * Service Worker для офлайн-кешування оболонки відеоплеєра «Видиво» (v1.1.0).
  * КРИТИЧНО для iOS Safari / iPhone 11: запити з заголовком Range та відеофайли
- * (.mp4, .webm тощо) ніколи не перехоплюються, щоб зберегти коректне перемотування.
+ * (.mp4, .webm, .m4v тощо) ніколи не перехоплюються, щоб зберегти коректне перемотування.
  */
 
-const CACHE_NAME = 'vydyvo-shell-v1';
+const CACHE_NAME = 'vydyvo-shell-v2';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -68,7 +68,7 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
 
   // КРИТИЧНО для Safari / iPhone 11: не перехоплювати Range-запити та відеопотоки
-  if (request.headers.has('range') || /\.(mp4|webm|ogg|mov|mkv)$/i.test(url.pathname)) {
+  if (request.headers.has('range') || /\.(mp4|webm|ogg|mov|mkv|m4v)$/i.test(url.pathname)) {
     return;
   }
 
@@ -90,7 +90,12 @@ self.addEventListener('fetch', (event) => {
           return new Response('', { status: 503, statusText: 'Offline' });
         });
 
-      return cached || networkFetch;
+      if (cached) {
+        event.waitUntil(networkFetch);
+        return cached;
+      }
+
+      return networkFetch;
     }),
   );
 });

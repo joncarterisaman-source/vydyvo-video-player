@@ -1,18 +1,29 @@
 import Foundation
 import Network
 
-/// Локальний HTTP-сервер на базі `Network.NWListener` (`127.0.0.1`, ефемерний порт),
-/// який віддає бандл `www/` із `Bundle.main` та відкриті користувачем відеофайли з «Файлів»
-/// із повною підтримкою `HTTP 206 Partial Content` (`Range: bytes=...`) для апаратного
-/// декодування H.264 MP4 на iPhone 11 та iPad.
+/// Локальний HTTP-сервер на базі `Network.NWListener` (`127.0.0.1`, пріоритетний порт `41734`
+/// із фолбеком на ефемерний `.any`), який віддає бандл `www/` із `Bundle.main` та відкриті
+/// користувачем відеофайли з «Файлів» із повною підтримкою `HTTP 206 Partial Content`
+/// (`Range: bytes=...`) для апаратного декодування H.264 MP4 на iPhone 11 та iPad.
 final class LocalHTTPServer: ObservableObject {
+    static let preferredPort: UInt16 = 41734
+
     @Published private(set) var baseURL: URL?
     @Published private(set) var startupError: String?
 
-    private let queue = DispatchQueue(label: "ua.vydyvo.ios.local-http-server", qos: .userInitiated)
+    private struct ExternalFileEntry {
+        let url: URL
+        let securityScoped: Bool
+    }
+
+    private let listenerQueue = DispatchQueue(label: "ua.vydyvo.ios.local-http-listener", qos: .userInitiated)
+    private let ioQueue = DispatchQueue(label: "ua.vydyvo.ios.local-http-io", qos: .userInitiated, attributes: .concurrent)
+    private let stateLock = NSLock()
+
     private var listener: NWListener?
+    private var isRunning = false
     private var webRootURL: URL?
-    private var externalFiles: [String: URL] = [:]
+    private var externalFiles: [String: ExternalFileEntry] = [:]
     private let externalFilesLock = NSLock()
     private let chunkSize = 256 * 1024 // 256 КБ — стабільне споживання RAM на iPhone 11
 
@@ -44,7 +55,10 @@ final class LocalHTTPServer: ObservableObject {
     }
 
     func start() {
-        if listener != nil { return }
+        stateLock.lock()
+        let alreadyRunning = listener != nil && isRunning
+        stateLock.unlock()
+        if alreadyRunning { return }
 
         guard let root = Bundle.main.resourceURL?.appendingPathComponent("www", isDirectory: true),
               FileManager.default.fileExists(atPath: root.appendingPathComponent("index.html").path)
@@ -57,32 +71,97 @@ final class LocalHTTPServer: ObservableObject {
 
         webRootURL = root.standardizedFileURL
 
+        if let fixedPort = NWEndpoint.Port(rawValue: Self.preferredPort) {
+            startListener(port: fixedPort, allowFallbackToAny: true)
+        } else {
+            startListener(port: .any, allowFallbackToAny: false)
+        }
+    }
+
+    /// Перевіряє стан `NWListener` при поверненні застосунку з фонового режиму (`scenePhase == .active`)
+    /// і за потреби перезапускає сервер на фіксованому порту.
+    func ensureRunning() {
+        stateLock.lock()
+        let needsRestart = listener == nil || !isRunning
+        stateLock.unlock()
+
+        if needsRestart {
+            cancelListenerOnly()
+            start()
+        }
+    }
+
+    private func cancelListenerOnly() {
+        stateLock.lock()
+        let oldListener = listener
+        listener = nil
+        isRunning = false
+        stateLock.unlock()
+
+        oldListener?.stateUpdateHandler = nil
+        oldListener?.newConnectionHandler = nil
+        oldListener?.cancel()
+    }
+
+    private func startListener(port: NWEndpoint.Port, allowFallbackToAny: Bool) {
+        cancelListenerOnly()
+
         do {
             let parameters = NWParameters.tcp
             parameters.allowLocalEndpointReuse = true
             parameters.requiredLocalEndpoint = NWEndpoint.hostPort(
                 host: NWEndpoint.Host.ipv4(.loopback),
-                port: .any
+                port: port
             )
 
             let nwListener = try NWListener(using: parameters)
+            stateLock.lock()
             listener = nwListener
+            stateLock.unlock()
 
             nwListener.stateUpdateHandler = { [weak self] state in
                 guard let self else { return }
                 switch state {
                 case .ready:
-                    if let port = nwListener.port?.rawValue {
-                        let url = URL(string: "http://127.0.0.1:\(port)/")
+                    self.stateLock.lock()
+                    self.isRunning = true
+                    self.stateLock.unlock()
+
+                    if let boundPort = nwListener.port?.rawValue {
+                        let url = URL(string: "http://127.0.0.1:\(boundPort)/")
                         DispatchQueue.main.async {
-                            self.baseURL = url
+                            if self.baseURL != url {
+                                self.baseURL = url
+                            }
                             self.startupError = nil
                         }
                     }
                 case .failed(let error):
-                    DispatchQueue.main.async {
-                        self.startupError = "Помилка локального сервера: \(error.localizedDescription)"
+                    self.stateLock.lock()
+                    let isCurrent = (self.listener === nwListener)
+                    if isCurrent {
+                        self.isRunning = false
+                        self.listener = nil
                     }
+                    self.stateLock.unlock()
+
+                    guard isCurrent else { return }
+                    nwListener.cancel()
+
+                    if allowFallbackToAny && port != .any {
+                        self.startListener(port: .any, allowFallbackToAny: false)
+                    } else {
+                        DispatchQueue.main.async {
+                            self.startupError = "Помилка локального сервера: \(error.localizedDescription)"
+                        }
+                    }
+                case .cancelled:
+                    self.stateLock.lock()
+                    if self.listener === nwListener {
+                        self.isRunning = false
+                        self.listener = nil
+                    }
+                    self.stateLock.unlock()
                 default:
                     break
                 }
@@ -92,35 +171,38 @@ final class LocalHTTPServer: ObservableObject {
                 self?.handleConnection(connection)
             }
 
-            nwListener.start(queue: queue)
+            nwListener.start(queue: listenerQueue)
         } catch {
-            DispatchQueue.main.async {
-                self.startupError = "Не вдалося ініціалізувати NWListener: \(error.localizedDescription)"
+            if allowFallbackToAny && port != .any {
+                startListener(port: .any, allowFallbackToAny: false)
+            } else {
+                DispatchQueue.main.async {
+                    self.startupError = "Не вдалося ініціалізувати NWListener: \(error.localizedDescription)"
+                }
             }
         }
     }
 
     func stop() {
-        listener?.cancel()
-        listener = nil
+        cancelListenerOnly()
 
         externalFilesLock.lock()
-        let urls = Array(externalFiles.values)
+        let entries = Array(externalFiles.values)
         externalFiles.removeAll()
         externalFilesLock.unlock()
 
-        for url in urls {
-            url.stopAccessingSecurityScopedResource()
+        for entry in entries where entry.securityScoped {
+            entry.url.stopAccessingSecurityScopedResource()
         }
     }
 
     func registerExternalFile(_ fileURL: URL) -> (streamURL: URL, title: String)? {
         guard let baseURL else { return nil }
-        _ = fileURL.startAccessingSecurityScopedResource()
+        let didAccess = fileURL.startAccessingSecurityScopedResource()
 
         let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         externalFilesLock.lock()
-        externalFiles[token] = fileURL
+        externalFiles[token] = ExternalFileEntry(url: fileURL, securityScoped: didAccess)
         externalFilesLock.unlock()
 
         let fileName = fileURL.lastPathComponent
@@ -141,7 +223,7 @@ final class LocalHTTPServer: ObservableObject {
     // MARK: - Connection & HTTP Parsing
 
     private func handleConnection(_ connection: NWConnection) {
-        connection.start(queue: queue)
+        connection.start(queue: ioQueue)
         receiveRequestHeaders(on: connection, buffer: Data())
     }
 
@@ -241,9 +323,9 @@ final class LocalHTTPServer: ObservableObject {
             let segments = trimmed.split(separator: "/", maxSplits: 1)
             guard let token = segments.first.map(String.init) else { return nil }
             externalFilesLock.lock()
-            let url = externalFiles[token]
+            let entry = externalFiles[token]
             externalFilesLock.unlock()
-            return url
+            return entry?.url
         }
 
         guard let webRootURL else { return nil }
@@ -336,9 +418,14 @@ final class LocalHTTPServer: ObservableObject {
         }
 
         if method == "HEAD" || contentLength == 0 {
-            connection.send(content: headerData, completion: .contentProcessed { _ in
-                connection.cancel()
-            })
+            connection.send(
+                content: headerData,
+                contentContext: .finalMessage,
+                isComplete: true,
+                completion: .contentProcessed { _ in
+                    connection.cancel()
+                }
+            )
             return
         }
 
@@ -357,14 +444,16 @@ final class LocalHTTPServer: ObservableObject {
                 connection.cancel()
                 return
             }
-            self.streamNextChunk(handle: handle, remaining: contentLength, connection: connection)
+            self.ioQueue.async {
+                self.streamNextChunk(handle: handle, remaining: contentLength, connection: connection)
+            }
         })
     }
 
     private func streamNextChunk(handle: FileHandle, remaining: UInt64, connection: NWConnection) {
         if remaining == 0 {
             try? handle.close()
-            connection.cancel()
+            finishGracefully(connection)
             return
         }
 
@@ -380,19 +469,44 @@ final class LocalHTTPServer: ObservableObject {
 
         guard let data = chunk, !data.isEmpty else {
             try? handle.close()
-            connection.cancel()
+            finishGracefully(connection)
             return
         }
 
         let nextRemaining = remaining - UInt64(data.count)
-        connection.send(content: data, completion: .contentProcessed { [weak self] sendError in
-            guard let self, sendError == nil else {
-                try? handle.close()
-                connection.cancel()
-                return
+        let isFinalChunk = nextRemaining == 0
+
+        connection.send(
+            content: data,
+            contentContext: isFinalChunk ? .finalMessage : .defaultMessage,
+            isComplete: isFinalChunk,
+            completion: .contentProcessed { [weak self] sendError in
+                guard let self, sendError == nil else {
+                    try? handle.close()
+                    connection.cancel()
+                    return
+                }
+                if isFinalChunk {
+                    try? handle.close()
+                    connection.cancel()
+                } else {
+                    self.ioQueue.async {
+                        self.streamNextChunk(handle: handle, remaining: nextRemaining, connection: connection)
+                    }
+                }
             }
-            self.streamNextChunk(handle: handle, remaining: nextRemaining, connection: connection)
-        })
+        )
+    }
+
+    private func finishGracefully(_ connection: NWConnection) {
+        connection.send(
+            content: nil,
+            contentContext: .finalMessage,
+            isComplete: true,
+            completion: .contentProcessed { _ in
+                connection.cancel()
+            }
+        )
     }
 
     private func parseByteRange(_ header: String, fileSize: UInt64) -> (start: UInt64, end: UInt64)? {
@@ -400,7 +514,6 @@ final class LocalHTTPServer: ObservableObject {
         let trimmed = header.trimmingCharacters(in: .whitespaces)
         guard trimmed.lowercased().hasPrefix("bytes=") else { return nil }
 
-        // Для відеопотоків беремо перший діапазон із заголовка Range
         let spec = String(trimmed.dropFirst("bytes=".count))
             .split(separator: ",", maxSplits: 1)
             .first
@@ -413,7 +526,6 @@ final class LocalHTTPServer: ObservableObject {
         let endStr = String(bounds[1])
 
         if startStr.isEmpty {
-            // Суфіксний діапазон: bytes=-500
             guard let suffix = UInt64(endStr), suffix > 0 else { return nil }
             let start = suffix >= fileSize ? 0 : (fileSize - suffix)
             return (start, fileSize - 1)
@@ -449,8 +561,13 @@ final class LocalHTTPServer: ObservableObject {
         }
         var response = Data((lines.joined(separator: "\r\n") + "\r\n\r\n").utf8)
         response.append(body)
-        connection.send(content: response, completion: .contentProcessed { _ in
-            connection.cancel()
-        })
+        connection.send(
+            content: response,
+            contentContext: .finalMessage,
+            isComplete: true,
+            completion: .contentProcessed { _ in
+                connection.cancel()
+            }
+        )
     }
 }
