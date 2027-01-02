@@ -28,7 +28,7 @@ jobs:
         run: |
           mkdir -p _site
           cp index.html manifest.webmanifest sw.js _site/
-          cp -r styles src icons media website proof _site/
+          cp -r styles src icons media website proof promo _site/
           touch _site/.nojekyll
 
       - name: Налаштувати GitHub Pages
