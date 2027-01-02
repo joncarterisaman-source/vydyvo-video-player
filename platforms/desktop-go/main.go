@@ -17,18 +17,19 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 )
 
-const preferredPort = 41731
+const (
+	appVersion    = "1.5.0"
+	preferredPort = 41731
+)
 
 //go:embed all:web
 var embeddedWeb embed.FS
@@ -604,7 +605,7 @@ func findChromiumAppBrowser() string {
 				return p
 			}
 		}
-	case "linux":
+	case "linux", "freebsd", "openbsd", "netbsd", "dragonfly", "solaris", "illumos":
 		candidates := []string{
 			"google-chrome",
 			"google-chrome-stable",
@@ -669,6 +670,8 @@ func launchDesktopWindow(targetURL string) (cmd *exec.Cmd, isAppWindow bool, err
 		fallback = exec.Command("rundll32", "url.dll,FileProtocolHandler", targetURL)
 	case "darwin":
 		fallback = exec.Command("open", targetURL)
+	case "plan9":
+		fallback = exec.Command("plumb", targetURL)
 	default:
 		fallback = exec.Command("xdg-open", targetURL)
 	}
@@ -678,26 +681,194 @@ func launchDesktopWindow(targetURL string) (cmd *exec.Cmd, isAppWindow bool, err
 	return fallback, false, nil
 }
 
-func bindLocalListener(requestedPort int, headlessCheck bool) (net.Listener, error) {
+func discoverLANIPv4() []string {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil
+	}
+	seen := make(map[string]bool)
+	var ips []string
+	for _, a := range addrs {
+		ipNet, ok := a.(*net.IPNet)
+		if !ok || ipNet.IP == nil || ipNet.IP.IsLoopback() {
+			continue
+		}
+		v4 := ipNet.IP.To4()
+		if v4 == nil {
+			continue
+		}
+		s := v4.String()
+		if !seen[s] {
+			seen[s] = true
+			ips = append(ips, s)
+		}
+	}
+	return ips
+}
+
+func bindLocalListener(bindHost string, requestedPort int, headlessCheck bool) (net.Listener, error) {
+	if bindHost == "" {
+		bindHost = "127.0.0.1"
+	}
 	if requestedPort > 0 {
-		return net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", requestedPort))
+		return net.Listen("tcp", net.JoinHostPort(bindHost, fmt.Sprintf("%d", requestedPort)))
 	}
 	if !headlessCheck {
 		// Пріоритетний фіксований порт 41731 для збереження localStorage між запусками
-		if l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", preferredPort)); err == nil {
+		if l, err := net.Listen("tcp", net.JoinHostPort(bindHost, fmt.Sprintf("%d", preferredPort))); err == nil {
 			return l, nil
 		}
 	}
 	// Фолбек на довільний вільний порт, якщо 41731 зайнятий іншим екземпляром
-	return net.Listen("tcp", "127.0.0.1:0")
+	return net.Listen("tcp", net.JoinHostPort(bindHost, "0"))
+}
+
+func runTerminalPlayer(target string) error {
+	trimmed := strings.TrimSpace(target)
+	if trimmed == "" {
+		return errors.New("вкажіть шлях до відео/аудіофайлу або URL для режиму --tui")
+	}
+
+	fmt.Printf("╔══════════════════════════════════════════════════════════════╗\n")
+	fmt.Printf("║  Видиво v%s — Термінальний плеєр (%s/%s)\n", appVersion, runtime.GOOS, runtime.GOARCH)
+	fmt.Printf("║  Джерело: %s\n", trimmed)
+	fmt.Printf("║  Керування: Ctrl+C — зупинити відтворення                    ║\n")
+	fmt.Printf("╚══════════════════════════════════════════════════════════════╝\n")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sigCh := make(chan os.Signal, 1)
+	notifyShutdownSignals(sigCh)
+	go func() {
+		<-sigCh
+		cancel()
+	}()
+
+	// 1. Для відеофайлів пробуємо нативний ANSI-рендер прямо у VT100/xterm/SSH/tmux через ffmpeg
+	if ffmpegPath, err := exec.LookPath("ffmpeg"); err == nil && !isAudioTranscode(trimmed) {
+		const (
+			cols = 80
+			rows = 40 // 20 рядків термінала з напівблоками ▀ (2 пікселі по вертикалі)
+		)
+		frameBytes := cols * rows * 3
+		cmd := exec.CommandContext(
+			ctx,
+			ffmpegPath,
+			"-hide_banner",
+			"-loglevel", "error",
+			"-re",
+			"-i", trimmed,
+			"-vf", fmt.Sprintf("scale=%d:%d,fps=12", cols, rows),
+			"-f", "rawvideo",
+			"-pix_fmt", "rgb24",
+			"pipe:1",
+		)
+		stdout, pipeErr := cmd.StdoutPipe()
+		if pipeErr == nil {
+			cmd.Stderr = io.Discard
+			if startErr := cmd.Start(); startErr == nil {
+				fmt.Print("\x1b[?25l\x1b[2J")
+				defer fmt.Print("\x1b[0m\x1b[?25h\n")
+
+				buf := make([]byte, frameBytes)
+				var sb strings.Builder
+				sb.Grow(cols * (rows / 2) * 24)
+				framesRendered := 0
+				for {
+					if _, readErr := io.ReadFull(stdout, buf); readErr != nil {
+						break
+					}
+					sb.Reset()
+					sb.WriteString("\x1b[H")
+					for y := 0; y < rows; y += 2 {
+						topRow := y * cols * 3
+						botRow := (y + 1) * cols * 3
+						for x := 0; x < cols; x++ {
+							ti := topRow + x*3
+							bi := botRow + x*3
+							fmt.Fprintf(&sb, "\x1b[38;2;%d;%d;%d;48;2;%d;%d;%dm▀",
+								buf[ti], buf[ti+1], buf[ti+2],
+								buf[bi], buf[bi+1], buf[bi+2],
+							)
+						}
+						sb.WriteString("\x1b[0m\n")
+					}
+					fmt.Fprintf(&sb, "Видиво v%s TUI | Кадр: %d | Ctrl+C — вихід\x1b[K", appVersion, framesRendered+1)
+					_, _ = os.Stdout.WriteString(sb.String())
+					framesRendered++
+				}
+				_ = cmd.Wait()
+				if framesRendered > 0 || ctx.Err() != nil {
+					return nil
+				}
+			}
+		}
+	}
+
+	// 2. Фолбек на зовнішні CLI-плеєри (mpv / vlc / ffplay)
+	type cliCandidate struct {
+		bin  string
+		args []string
+	}
+	candidates := []cliCandidate{
+		{bin: "mpv", args: []string{"--vo=tct", "--really-quiet", trimmed}},
+		{bin: "vlc", args: []string{"-I", "rc", "--play-and-exit", trimmed}},
+		{bin: "ffplay", args: []string{"-autoexit", "-loglevel", "warning", trimmed}},
+	}
+	for _, c := range candidates {
+		if binPath, err := exec.LookPath(c.bin); err == nil {
+			cmd := exec.CommandContext(ctx, binPath, c.args...)
+			cmd.Stdin = os.Stdin
+			cmd.Stdout = os.Stdout
+			cmd.Stderr = os.Stderr
+			return cmd.Run()
+		}
+	}
+
+	return errors.New("не знайдено жодного термінального рушія (ffmpeg, mpv, vlc або ffplay). Встановіть ffmpeg або mpv")
 }
 
 func main() {
+	showVersion := flag.Bool("version", false, "Показати версію «Видиво» та платформу")
 	headlessCheck := flag.Bool("headless-check", false, "Запустити сервер, перевірити HTTP 200 + Range 206 та завершити роботу")
 	noOpen := flag.Bool("no-open", false, "Не відкривати вікно браузера автоматично")
 	keepAlive := flag.Bool("keep-alive", false, "Не завершувати сервер автоматично за відсутності активності у fallback-браузері")
+	lanMode := flag.Bool("lan", false, "Слухати на всіх мережевих інтерфейсах (0.0.0.0) і показати LAN URL (сучасний, /legacy/, /retro/)")
+	bindHost := flag.String("bind", "127.0.0.1", "IP-адреса прив'язки HTTP-сервера (напр. 127.0.0.1 або 0.0.0.0)")
+	tuiFile := flag.String("tui", "", "Відтворити відео/аудіо безпосередньо в терміналі (VT100/xterm/SSH/tmux)")
+	terminalFile := flag.String("terminal", "", "Синонім --tui: консольний режим відтворення відео/аудіо")
 	port := flag.Int("port", 0, "Локальний TCP-порт (0 — пріоритет 41731 із фолбеком на вільний порт)")
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Printf("Видиво v%s (%s/%s)\n", appVersion, runtime.GOOS, runtime.GOARCH)
+		return
+	}
+
+	tuiTarget := strings.TrimSpace(*tuiFile)
+	if tuiTarget == "" {
+		tuiTarget = strings.TrimSpace(*terminalFile)
+	}
+	if tuiTarget != "" {
+		if err := runTerminalPlayer(tuiTarget); err != nil {
+			fmt.Fprintf(os.Stderr, "[Видиво TUI] Помилка: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	effectiveBind := strings.TrimSpace(*bindHost)
+	if *lanMode && (effectiveBind == "" || effectiveBind == "127.0.0.1" || effectiveBind == "localhost") {
+		effectiveBind = "0.0.0.0"
+	}
+	if effectiveBind == "" {
+		effectiveBind = "127.0.0.1"
+	}
+	isPublicLAN := *lanMode || effectiveBind == "0.0.0.0" || effectiveBind == "::"
+	if isPublicLAN {
+		*keepAlive = true
+	}
 
 	webFS, err := fs.Sub(embeddedWeb, "web")
 	if err != nil {
@@ -732,7 +903,7 @@ func main() {
 		}
 	}
 
-	listener, err := bindLocalListener(*port, *headlessCheck)
+	listener, err := bindLocalListener(effectiveBind, *port, *headlessCheck)
 	if err != nil {
 		log.Fatalf("Не вдалося відкрити локальний порт: %v", err)
 	}
@@ -767,7 +938,19 @@ func main() {
 		launchURL = baseURL + "/?" + q.Encode()
 	}
 
-	fmt.Printf("Видиво запущено: %s\n", launchURL)
+	fmt.Printf("Видиво v%s запущено: %s\n", appVersion, launchURL)
+	if isPublicLAN {
+		lanIPs := discoverLANIPv4()
+		if len(lanIPs) == 0 {
+			lanIPs = []string{"127.0.0.1"}
+		}
+		fmt.Println("Мережеві адреси LAN (для Smart TV, консолей, старих ПК і мобільних пристроїв):")
+		for _, ip := range lanIPs {
+			fmt.Printf("  Сучасний: http://%s:%d/\n", ip, tcpAddr.Port)
+			fmt.Printf("  Legacy:   http://%s:%d/legacy/\n", ip, tcpAddr.Port)
+			fmt.Printf("  Retro:    http://%s:%d/retro/\n", ip, tcpAddr.Port)
+		}
+	}
 
 	shutdown := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -787,7 +970,7 @@ func main() {
 	}
 
 	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	notifyShutdownSignals(sigCh)
 
 	appClosedCh := make(chan struct{})
 	var closeOnce sync.Once

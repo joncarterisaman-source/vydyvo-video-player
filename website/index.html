@@ -4,13 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Видиво — Український кросплатформенний відеоплеєр</title>
-  <meta name="description" content="Видиво v1.4.0 — український кросплатформенний медіаплеєр із відкритим кодом: 40+ відеоформатів, 25+ аудіоформатів, 4 потокові протоколи (HLS, MPEG-DASH, FLV, MPEG-TS), 14 форматів субтитрів і текстів із 7 кодуваннями, 5 форматів плейлистів та on-the-fly FFmpeg-транскодер на Windows, Linux і macOS.">
+  <meta name="description" content="Видиво v1.5.0 — український відеоплеєр для всіх платформ усіх часів (1993–2027): Windows, macOS, Linux, Android/Android TV, iPhone 11/iPad, 35+ ОС і архітектур (BSD, Solaris, AIX, Plan 9, RISC-V, Raspberry Pi), Smart TV (Tizen/webOS), консолі (Gamepad API), Legacy ES5 (2009–2017), Retro HTML 3.2 (1993–2008), Docker і термінал.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#111315" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#F6F4EF" media="(prefers-color-scheme: light)">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Видиво — Український відеоплеєр для всіх платформ і форматів">
-  <meta property="og:description" content="Вільний український медіаплеєр для iPhone 11, iPad, macOS, Android, Windows, Linux, ChromeOS і Smart TV: 40+ відео, 25+ аудіо, 14 субтитрів, 5 плейлистів і FFmpeg-транскодер.">
+  <meta property="og:title" content="Видиво — Український відеоплеєр для всіх платформ усіх часів">
+  <meta property="og:description" content="Вільний український медіаплеєр для кожної епохи: Windows, macOS, Linux, Android TV, iPhone 11, iPad, 35+ ОС/CPU (BSD, Solaris, AIX, Plan 9, RISC-V), Smart TV, консолі, Legacy (2009–2017), Retro HTML 3.2 (1993–2008), Docker і термінал.">
   <meta property="og:image" content="https://joncarterisaman-source.github.io/vydyvo-video-player/proof/01-desktop-dark-playing.png">
   <link rel="icon" type="image/svg+xml" href="../icons/favicon.svg">
   <link rel="apple-touch-icon" sizes="180x180" href="../icons/apple-touch-icon-180.png">
@@ -56,10 +56,10 @@
   <main id="main-content">
     <section id="top" class="hero">
       <div class="container hero-centered">
-        <p class="eyebrow" data-i18n="heroEyebrow">Відкритий код · Без реклами · 100% українською</p>
-        <h1 data-i18n="heroTitle">Український відеоплеєр для кожного вашого екрана</h1>
+        <p class="eyebrow" data-i18n="heroEyebrow">Відкритий код · Без реклами · 100% українською · 1993–2027</p>
+        <h1 data-i18n="heroTitle">Український відеоплеєр для всіх платформ усіх часів</h1>
         <p class="hero-lead" data-i18n="heroLead">
-          «Видиво» v1.4 — «Усі існуючі формати» на iPhone 11, iPad, macOS (M1–M4 та Intel), Android, Windows, Linux, ChromeOS і Smart TV. 40+ відеоформатів, 25+ аудіоформатів, 4 потокові протоколи (HLS, MPEG-DASH, FLV, MPEG-TS), 14 форматів субтитрів і текстів із 7 кодуваннями, 5 форматів плейлистів та on-the-fly FFmpeg-транскодер на Windows, Linux і macOS.
+          «Видиво» v1.5 — «Усі платформи всіх часів» та «Усі існуючі формати»: iPhone 11, iPad, macOS, Windows (x64/ARM64/32-bit), Linux (x86/ARM/RISC-V/PPC64/s390x/MIPS), Android і Android TV, FreeBSD/OpenBSD/NetBSD/Solaris/AIX/Plan 9, Smart TV (Tizen/webOS), консолі з Gamepad API, класичні ОС 2009–2017 (/legacy/), ретро-браузери 1993–2008 (/retro/), Docker і ANSI-термінал.
         </p>
 
         <div class="hero-download-center">
@@ -70,10 +70,12 @@
             data-i18n="heroDownloadCenter"
           >Завантажити Видиво</a>
           <p id="detected-platform-hint" class="detected-hint" data-i18n="heroDownloadHint">
-            macOS (M1–M4 / Intel) · Windows (.exe) · Linux (.AppImage / .deb) · Android (.apk) · iPhone 11 &amp; iPad · ChromeOS / Smart TV
+            Windows · macOS · Linux · Android / TV · iPhone 11 &amp; iPad · 35+ BSD/Unix/RISC-V · Smart TV · Legacy (2009+) · Retro (1993+)
           </p>
           <div class="hero-secondary-actions">
             <a href="../index.html" class="btn btn-secondary" data-i18n="heroLaunch">Відкрити веб-плеєр онлайн</a>
+            <a href="../legacy/index.html" class="btn btn-ghost" data-i18n="heroLegacyBtn">Класичний (2009–2017)</a>
+            <a href="../retro/index.html" class="btn btn-ghost" data-i18n="heroRetroBtn">Ретро HTML 3.2 (1993+)</a>
             <a href="#platforms" class="btn btn-ghost" data-i18n="heroAllPlatforms">Усі платформи</a>
           </div>
         </div>
@@ -81,7 +83,7 @@
         <dl class="hero-stats" aria-label="Ключові показники">
           <div>
             <dt data-i18n="statPlatformsLabel">Платформи</dt>
-            <dd>macOS · Win · Linux · Android · iOS · Smart TV</dd>
+            <dd>35+ ОС/CPU · Smart TV · Консолі · Retro 1993+</dd>
           </div>
           <div>
             <dt data-i18n="statPrivacyLabel">Приватність</dt>
@@ -110,18 +112,18 @@
     <section id="platforms" class="section">
       <div class="container">
         <div class="section-head">
-          <h2 data-i18n="platformsTitle">Завантажити або встановити на вашу платформу</h2>
+          <h2 data-i18n="platformsTitle">Усі платформи всіх часів (1993–2027)</h2>
           <p class="section-sub" data-i18n="platformsSub">
-            Оберіть пристрій: усі десктопні (macOS, Windows, Linux) й Android-збірки публікуються автоматично у GitHub Releases, а для iPhone 11, iPad, ChromeOS і Smart TV доступне миттєве встановлення PWA та нативний SwiftUI-проєкт.
+            Оберіть будь-який пристрій будь-якої епохи: сучасні ПК і смартфони, 35+ компільованих Go-бінарників для BSD/Unix/RISC-V/Raspberry Pi/Plan 9, Smart TV, ігрові консолі, Docker/NAS, класичний ES5-режим (2009–2017) і чистий HTML 3.2 без JS (1993–2008).
           </p>
         </div>
 
         <div class="platform-grid">
           <article class="platform-card">
             <h3 data-i18n="cardIphoneTitle">iPhone (особливо iPhone 11)</h3>
-            <p class="platform-meta">iOS 15+ · Safari PWA · SwiftUI</p>
+            <p class="platform-meta">iOS 15+ (PWA / SwiftUI) · iOS 6–14 (/legacy/)</p>
             <p data-i18n="cardIphoneDesc">
-              Повна адаптація під екран Liquid Retina 414×896, виріз notch і Home Indicator у портретній та альбомній орієнтаціях, inline-відтворення, AirPlay, iOS Fullscreen із субтитрами та офлайн-кеш.
+              Повна адаптація під екран Liquid Retina 414×896, виріз notch і Home Indicator у портретній та альбомній орієнтаціях, AirPlay, субтитри у Fullscreen, а для старіших iPhone 4S–8 працює режим /legacy/.
             </p>
             <div class="card-actions">
               <a href="../index.html" class="btn btn-primary" data-i18n="cardIphoneCta">Відкрити PWA у Safari</a>
@@ -131,9 +133,9 @@
 
           <article class="platform-card">
             <h3 data-i18n="cardIpadTitle">iPad</h3>
-            <p class="platform-meta">iPadOS 15+ · Split View · Magic Keyboard</p>
+            <p class="platform-meta">iPadOS 15+ · Split View · Magic Keyboard · iPad 2+ (/legacy/)</p>
             <p data-i18n="cardIpadDesc">
-              Зручний макет для портретного й альбомного перегляду, адаптація під Split View, підтримка гарячих клавіш клавіатури, великі цілі дотику ≥ 44px та «Картинка в картинці».
+              Зручний макет для портретного й альбомного перегляду, адаптація під Split View, гарячі клавіші, великі цілі дотику ≥ 44px, PiP і класичний режим для ранніх моделей iPad.
             </p>
             <div class="card-actions">
               <a href="../index.html" class="btn btn-primary" data-i18n="cardIpadCta">Встановити на iPad</a>
@@ -142,10 +144,10 @@
           </article>
 
           <article class="platform-card">
-            <h3>Android</h3>
-            <p class="platform-meta">Android 7.0 – 15 · APK (12 МБ)</p>
+            <h3>Android, Android TV &amp; Fire TV</h3>
+            <p class="platform-meta">Android 5.0+ / Leanback TV · APK · Android 4 (/legacy/)</p>
             <p data-i18n="cardAndroidDesc">
-              Нативний Kotlin-додаток із вбудованим локальним сервером HTTP 206, системним вибором відео й субтитрів із пам’яті смартфона, повноекранним поворотом, жестом «Назад» і PiP.
+              Нативний Kotlin-додаток із локальним сервером HTTP 206, підтримкою Android TV / Google TV / Fire TV (Leanback + D-Pad пульт), вибором локальних файлів, PiP та режимом /legacy/ для Android 4.x.
             </p>
             <div class="card-actions">
               <a href="https://github.com/joncarterisaman-source/vydyvo-video-player/releases/latest" class="btn btn-primary" target="_blank" rel="noopener" data-i18n="cardDownloadApk">Завантажити .APK</a>
@@ -153,10 +155,10 @@
           </article>
 
           <article class="platform-card">
-            <h3 data-i18n="cardMacTitle">macOS (Apple Silicon M1–M4 та Intel)</h3>
-            <p class="platform-meta">macOS 12+ · Apple Silicon arm64 &amp; Intel x64</p>
+            <h3 data-i18n="cardMacTitle">macOS (M1–M4, Intel &amp; Classic Mac)</h3>
+            <p class="platform-meta">macOS arm64 / x64 · Electron · Go · Classic OS 7–9 (/retro/)</p>
             <p data-i18n="cardMacDesc">
-              Автономний бінарник Go та Electron (.dmg/.zip) для Mac M1–M4 й Intel із вбудованим on-the-fly FFmpeg-транскодером для рідкісних відео (AVI/WMV/VOB/RMVB/MXF) та аудіо (WMA/APE/AC-3/DTS/AIFF/DSF).
+              Автономний бінарник Go, Electron (.dmg/.zip) та Homebrew-формула для Mac M1–M4 й Intel із FFmpeg-транскодером, плюс /legacy/ для Safari 5–11 і /retro/ (QuickTime/M3U) для Classic Mac OS.
             </p>
             <div class="card-actions">
               <a href="https://github.com/joncarterisaman-source/vydyvo-video-player/releases/latest" class="btn btn-primary" target="_blank" rel="noopener" data-i18n="cardDownloadMac">Завантажити macOS</a>
@@ -164,10 +166,10 @@
           </article>
 
           <article class="platform-card">
-            <h3>Windows</h3>
-            <p class="platform-meta">Windows 10 / 11 · x64 &amp; ARM64</p>
+            <h3>Windows (11/10, 7/8, XP/98)</h3>
+            <p class="platform-meta">x64 · ARM64 · 32-bit x86 · NSIS · Winget · Scoop</p>
             <p data-i18n="cardWinDesc">
-              Український інсталятор NSIS, портативна версія Electron і надлегкий автономний GUI-файл Go (~14 МБ) без консольного вікна. Асоціації 65+ форматів і on-the-fly FFmpeg-транскодер для AVI/WMV/VOB/MKV (AC-3/DTS).
+              Український інсталятор NSIS, портативна версія Electron, статичні Go-бінарники (x64, ARM64 і 32-bit x86) із FFmpeg-транскодером, Winget/Scoop, плюс /legacy/ (IE 9–11) і /retro/ (Winamp/WMP 6.4).
             </p>
             <div class="card-actions">
               <a href="https://github.com/joncarterisaman-source/vydyvo-video-player/releases/latest" class="btn btn-primary" target="_blank" rel="noopener" data-i18n="cardDownloadWin">Завантажити .EXE</a>
@@ -175,10 +177,10 @@
           </article>
 
           <article class="platform-card">
-            <h3>Linux</h3>
-            <p class="platform-meta">AppImage · .deb · Static Go (x64 &amp; ARM64)</p>
+            <h3>Linux, SteamOS &amp; Raspberry Pi</h3>
+            <p class="platform-meta">AppImage · .deb · x64/ARM64/386/ARMv6-7/RISC-V/PPC64/s390x/MIPS</p>
             <p data-i18n="cardLinuxDesc">
-              Готові пакети AppImage та .deb для Ubuntu/Debian, статичний бінарник Go для будь-якого дистрибутива, ярлик .desktop на 65+ форматів, CLI-запуск та on-the-fly FFmpeg-транскодер для відео й аудіо.
+              Пакети AppImage та .deb, статичні бінарники для всіх CPU (включно з Raspberry Pi 1–5, RISC-V, IBM Z s390x, PowerPC, MIPS, LoongArch), Flatpak, Snap, AUR, Nix і Steam Deck із Gamepad API.
             </p>
             <div class="card-actions">
               <a href="https://github.com/joncarterisaman-source/vydyvo-video-player/releases/latest" class="btn btn-primary" target="_blank" rel="noopener" data-i18n="cardDownloadLinux">Завантажити Linux</a>
@@ -186,13 +188,49 @@
           </article>
 
           <article class="platform-card">
-            <h3 data-i18n="cardWebTitle">Веб-браузер, ChromeOS та Smart TV</h3>
-            <p class="platform-meta">PWA · ChromeOS · Android TV · Tizen / webOS</p>
-            <p data-i18n="cardWebDesc">
-              Працює миттєво без встановлення у браузерах, на Chromebook і Smart TV. 40+ відеоформатів, 25+ аудіоформатів, потоки HLS/DASH/FLV/TS, 5 форматів плейлистів і 14 форматів субтитрів обробляються локально на пристрої.
+            <h3 data-i18n="cardBsdTitle">BSD, Unix, Solaris, AIX &amp; Plan 9</h3>
+            <p class="platform-meta">FreeBSD · OpenBSD · NetBSD · DragonFly · Illumos · AIX · Plan 9</p>
+            <p data-i18n="cardBsdDesc">
+              Справжні скомпільовані Go-бінарники (CGO_ENABLED=0) для всієї родини BSD, Oracle Solaris, Illumos (OpenIndiana/SmartOS), IBM AIX і Bell Labs Plan 9, плюс універсальний POSIX /bin/sh скрипт.
+            </p>
+            <div class="card-actions">
+              <a href="https://github.com/joncarterisaman-source/vydyvo-video-player/releases/latest" class="btn btn-primary" target="_blank" rel="noopener" data-i18n="cardDownloadUnix">Завантажити BSD / Unix</a>
+            </div>
+          </article>
+
+          <article class="platform-card">
+            <h3 data-i18n="cardTvConsoleTitle">Smart TV, Ігрові консолі та XR</h3>
+            <p class="platform-meta">Tizen .wgt · LG webOS · Xbox · PlayStation · Switch · Quest · Vision Pro</p>
+            <p data-i18n="cardTvConsoleDesc">
+              Пакети для Samsung Tizen (.wgt) і LG webOS, навігація пультом Smart TV (кольорові кнопки й медіаклавіші), повна підтримка Gamepad API для Xbox, PlayStation, Nintendo Switch, Steam Deck та XR-гарнітур.
             </p>
             <div class="card-actions">
               <a href="../index.html" class="btn btn-primary" data-i18n="openPlayer">Відкрити плеєр</a>
+              <a href="https://github.com/joncarterisaman-source/vydyvo-video-player/tree/main/platforms/smart-tv" class="btn btn-secondary" target="_blank" rel="noopener" data-i18n="cardSmartTvPkg">Tizen / webOS</a>
+            </div>
+          </article>
+
+          <article class="platform-card">
+            <h3 data-i18n="cardLegacyTitle">Класичні та Ретро-системи (1993–2017)</h3>
+            <p class="platform-meta">IE 4–11 · Netscape · Lynx · Amiga · Symbian · KaiOS · DOS · LAN</p>
+            <p data-i18n="cardLegacyDesc">
+              Окремий режим /legacy/ (чистий ES5) для Windows XP/7, старих iOS/Android, BlackBerry, KaiOS, PS3/Wii U та нульовий-JS режим /retro/ (HTML 3.2 + M3U/PLS) для Lynx, Mosaic, Amiga, Winamp і WMP 6.4.
+            </p>
+            <div class="card-actions">
+              <a href="../legacy/index.html" class="btn btn-primary" data-i18n="cardOpenLegacy">Відкрити /legacy/</a>
+              <a href="../retro/index.html" class="btn btn-secondary" data-i18n="cardOpenRetro">Відкрити /retro/</a>
+            </div>
+          </article>
+
+          <article class="platform-card">
+            <h3 data-i18n="cardServerTitle">Термінал (SSH/ANSI), Docker &amp; NAS</h3>
+            <p class="platform-meta">Dockerfile · Synology · TrueNAS · Termux · Cygwin · WSL · VT100</p>
+            <p data-i18n="cardServerDesc">
+              Режим --lan роздає «Видиво» по домашній мережі на будь-які старі пристрої, --tui відтворює відео просто в ANSI-терміналі, а Docker/Compose запускають плеєр на NAS, Proxmox і Kubernetes.
+            </p>
+            <div class="card-actions">
+              <a href="https://github.com/joncarterisaman-source/vydyvo-video-player/blob/main/Dockerfile" class="btn btn-primary" target="_blank" rel="noopener">Docker / NAS</a>
+              <a href="https://github.com/joncarterisaman-source/vydyvo-video-player/tree/main/platforms/packages" class="btn btn-secondary" target="_blank" rel="noopener" data-i18n="cardPackagesBtn">Пакетні менеджери</a>
             </div>
           </article>
         </div>

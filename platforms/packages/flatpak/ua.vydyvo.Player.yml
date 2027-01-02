@@ -1,0 +1,48 @@
+id: ua.vydyvo.Player
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.golang
+  - org.freedesktop.Sdk.Extension.node22
+command: vydyvo
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --socket=pulseaudio
+  - --device=dri
+  - --filesystem=xdg-videos:ro
+  - --filesystem=xdg-music:ro
+  - --filesystem=xdg-download:ro
+modules:
+  - name: vydyvo
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/golang/bin:/usr/lib/sdk/node22/bin
+      env:
+        CGO_ENABLED: '0'
+    build-commands:
+      - node scripts/sync-web-assets.mjs platforms/desktop-go/web
+      - cd platforms/desktop-go && go build -trimpath -ldflags "-s -w" -o /app/bin/vydyvo .
+      - install -Dm644 icons/icon-512.png /app/share/icons/hicolor/512x512/apps/ua.vydyvo.Player.png
+      - install -Dm644 icons/favicon.svg /app/share/icons/hicolor/scalable/apps/ua.vydyvo.Player.svg
+      - |
+        install -dm755 /app/share/applications
+        cat > /app/share/applications/ua.vydyvo.Player.desktop <<'EOF'
+        [Desktop Entry]
+        Type=Application
+        Name=Видиво
+        GenericName=Відеоплеєр
+        Comment=Український кросплатформенний відео- та аудіоплеєр
+        Exec=vydyvo %F
+        Icon=ua.vydyvo.Player
+        Terminal=false
+        Categories=AudioVideo;Video;Player;
+        StartupWMClass=vydyvo
+        EOF
+    sources:
+      - type: git
+        url: https://github.com/joncarterisaman-source/vydyvo-video-player.git
+        tag: v1.5.0

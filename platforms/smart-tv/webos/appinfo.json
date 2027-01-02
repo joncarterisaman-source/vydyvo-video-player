@@ -1,0 +1,21 @@
+{
+  "id": "ua.vydyvo.player",
+  "version": "1.5.0",
+  "vendor": "Vydyvo Team",
+  "type": "web",
+  "main": "index.html",
+  "title": "Видиво",
+  "appDescription": "Український кросплатформенний відео- та аудіоплеєр для LG webOS Smart TV",
+  "icon": "icons/icon-192.png",
+  "largeIcon": "icons/icon-512.png",
+  "bgColor": "#111315",
+  "iconColor": "#1E54C7",
+  "resolution": "1920x1080",
+  "handlesRelaunch": true,
+  "disableBackHistoryAPI": true,
+  "supportsAudioGuidance": true,
+  "requiredPermissions": [
+    "time.query",
+    "media.operation"
+  ]
+}

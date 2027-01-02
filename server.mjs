@@ -213,11 +213,15 @@ const server = http.createServer((req, res) => {
 
     if (pathname.endsWith('/')) pathname += 'index.html';
 
-    const resolved = path.resolve(__dirname, `.${pathname}`);
+    let resolved = path.resolve(__dirname, `.${pathname}`);
     if (!resolved.startsWith(__dirname + path.sep) && resolved !== __dirname) {
       res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Forbidden');
       return;
+    }
+
+    if (fs.existsSync(resolved) && fs.statSync(resolved).isDirectory()) {
+      resolved = path.join(resolved, 'index.html');
     }
 
     if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {

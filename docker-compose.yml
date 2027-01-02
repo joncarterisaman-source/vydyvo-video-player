@@ -1,0 +1,22 @@
+services:
+  vydyvo:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ghcr.io/joncarterisaman-source/vydyvo:1.5.0
+    container_name: vydyvo-player
+    restart: unless-stopped
+    ports:
+      - "4173:4173"
+    command: ["--lan", "--port", "4173", "--no-open"]
+    environment:
+      - TZ=Europe/Kyiv
+    # Необов'язково: підключіть локальну медіатеку NAS лише для читання
+    # volumes:
+    #   - /path/to/videos:/media:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:4173/__ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s

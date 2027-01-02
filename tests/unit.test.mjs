@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import {
@@ -53,6 +53,11 @@ import {
   parseXspfPlaylist,
 } from '../src/utils/playlists.js';
 import { deriveTitleFromUrl, validateVideoUrl } from '../src/utils/url-validator.js';
+import {
+  DEFAULT_GAMEPAD_DEBOUNCE_MS,
+  GAMEPAD_BUTTON_ACTIONS,
+  collectTriggeredGamepadActions,
+} from '../src/utils/gamepad.js';
 import { createStorage } from '../src/utils/storage.js';
 import {
   BUILTIN_VIDEOS,
@@ -1146,4 +1151,81 @@ test('playlists.js + store.js (v1.4.0): parsePlsPlaylist, parseAsxWplPlaylist, p
   assert.equal(applied.length, 3);
   assert.equal(store.getCurrentVideo().chapters.length, 3);
   assert.equal(store.getCurrentVideo().chapters[2].title, 'Степові обрії');
+});
+
+// === v1.5.0: Gamepad API, Legacy ES5, Retro pure HTML + M3U/PLS ===
+test('gamepad.js (v1.5.0): мапінг кнопок геймпада та debounce 220 мс', () => {
+  assert.equal(DEFAULT_GAMEPAD_DEBOUNCE_MS, 220);
+  assert.equal(GAMEPAD_BUTTON_ACTIONS[0], 'togglePlay');
+  assert.equal(GAMEPAD_BUTTON_ACTIONS[2], 'toggleSubtitles');
+  assert.equal(GAMEPAD_BUTTON_ACTIONS[3], 'toggleFullscreen');
+  assert.equal(GAMEPAD_BUTTON_ACTIONS[4], 'prevVideo');
+  assert.equal(GAMEPAD_BUTTON_ACTIONS[5], 'nextVideo');
+  assert.equal(GAMEPAD_BUTTON_ACTIONS[9], 'toggleShortcuts');
+  assert.equal(GAMEPAD_BUTTON_ACTIONS[12], 'volumeUp');
+  assert.equal(GAMEPAD_BUTTON_ACTIONS[13], 'volumeDown');
+  assert.equal(GAMEPAD_BUTTON_ACTIONS[14], 'seekBackward');
+  assert.equal(GAMEPAD_BUTTON_ACTIONS[15], 'seekForward');
+
+  const buttons = Array.from({ length: 16 }, () => ({ pressed: false, value: 0 }));
+  const timestamps = new Map();
+
+  buttons[0].pressed = true;
+  buttons[15].pressed = true;
+  assert.deepEqual(
+    collectTriggeredGamepadActions(buttons, timestamps, 1000),
+    ['togglePlay', 'seekForward'],
+  );
+
+  // Повторне опитування через 100 мс має бути відфільтроване debounce
+  assert.deepEqual(collectTriggeredGamepadActions(buttons, timestamps, 1100), []);
+
+  // Через >= 220 мс кнопка спрацьовує повторно
+  assert.deepEqual(
+    collectTriggeredGamepadActions(buttons, timestamps, 1250),
+    ['togglePlay', 'seekForward'],
+  );
+});
+
+test('legacy/ та retro/ (v1.5.0): суворий ES5 без innerHTML у legacy.js та чистий HTML без JS/CSS у retro/', () => {
+  const legacyJs = readFileSync(resolve(process.cwd(), 'legacy/legacy.js'), 'utf8');
+  const legacyNoComments = legacyJs.replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const forbidden of [
+    /\bconst\b/,
+    /\blet\b/,
+    /=>/,
+    /`/,
+    /\bclass\b/,
+    /\basync\b/,
+    /\bawait\b/,
+    /\bPromise\b/,
+    /\bfetch\b/,
+    /\bURLSearchParams\b/,
+    /\bimport\b/,
+    /\bexport\b/,
+    /\binnerHTML\b/,
+  ]) {
+    assert.equal(forbidden.test(legacyNoComments), false, `legacy/legacy.js не повинен містити ${forbidden}`);
+  }
+
+  const retroHtml = readFileSync(resolve(process.cwd(), 'retro/index.html'), 'utf8');
+  assert.equal(/<script\b/i.test(retroHtml), false, 'retro/index.html не повинен містити <script>');
+  assert.equal(/<style\b/i.test(retroHtml), false, 'retro/index.html не повинен містити <style>');
+  assert.equal(/rel=["']stylesheet["']/i.test(retroHtml), false, 'retro/index.html не повинен підключати CSS');
+
+  // Перевіряємо існування всіх локальних медіапосилань із retro/index.html, stream.m3u та stream.pls
+  const retroDir = resolve(process.cwd(), 'retro');
+  for (const m of retroHtml.matchAll(/href="([^"]+)"/g)) {
+    const href = m[1];
+    if (href.startsWith('http') || href.endsWith('/')) continue;
+    assert.equal(existsSync(resolve(retroDir, href)), true, `У retro/index.html відсутній файл: ${href}`);
+  }
+
+  const m3u = readFileSync(resolve(retroDir, 'stream.m3u'), 'utf8');
+  const m3uItems = parseM3uPlaylist(m3u);
+  assert.equal(m3uItems.length, 4);
+
+  const pls = readFileSync(resolve(retroDir, 'stream.pls'), 'utf8');
+  const plsItems = parsePlsPlaylist(pls);
+  assert.equal(plsItems.length, 4);
 });

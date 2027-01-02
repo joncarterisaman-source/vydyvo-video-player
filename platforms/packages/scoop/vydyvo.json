@@ -1,0 +1,43 @@
+{
+  "version": "1.5.0",
+  "description": "Видиво — український кросплатформенний відео- та аудіоплеєр із відкритим кодом (65+ форматів, 14 субтитрів, HLS/DASH, FFmpeg).",
+  "homepage": "https://joncarterisaman-source.github.io/vydyvo-video-player/website/",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/joncarterisaman-source/vydyvo-video-player/releases/download/v1.5.0/vydyvo-windows-amd64.exe#/vydyvo.exe"
+    },
+    "arm64": {
+      "url": "https://github.com/joncarterisaman-source/vydyvo-video-player/releases/download/v1.5.0/vydyvo-windows-arm64.exe#/vydyvo.exe"
+    },
+    "32bit": {
+      "url": "https://github.com/joncarterisaman-source/vydyvo-video-player/releases/download/v1.5.0/vydyvo-windows-386.exe#/vydyvo.exe"
+    }
+  },
+  "bin": "vydyvo.exe",
+  "shortcuts": [
+    [
+      "vydyvo.exe",
+      "Видиво"
+    ]
+  ],
+  "suggest": {
+    "FFmpeg (on-the-fly AVI/WMV/VOB/MKV transcoding)": "ffmpeg"
+  },
+  "checkver": {
+    "github": "https://github.com/joncarterisaman-source/vydyvo-video-player"
+  },
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/joncarterisaman-source/vydyvo-video-player/releases/download/v$version/vydyvo-windows-amd64.exe#/vydyvo.exe"
+      },
+      "arm64": {
+        "url": "https://github.com/joncarterisaman-source/vydyvo-video-player/releases/download/v$version/vydyvo-windows-arm64.exe#/vydyvo.exe"
+      },
+      "32bit": {
+        "url": "https://github.com/joncarterisaman-source/vydyvo-video-player/releases/download/v$version/vydyvo-windows-386.exe#/vydyvo.exe"
+      }
+    }
+  }
+}

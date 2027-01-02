@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<widget xmlns="http://www.w3.org/ns/widgets"
+        xmlns:tizen="http://tizen.org/ns/widgets"
+        id="http://vydyvo.ua/VydyvoPlayer"
+        version="1.5.0"
+        viewmodes="maximized">
+  <tizen:application id="uavydyvo01.Vydyvo"
+                     package="uavydyvo01"
+                     required_version="3.0" />
+  <content src="index.html" />
+  <feature name="http://tizen.org/feature/screen.size.normal.1080.1920" />
+  <feature name="http://tizen.org/feature/screen.size.all" />
+  <icon src="icons/icon-512.png" />
+  <name>Видиво</name>
+  <name xml:lang="en">Vydyvo</name>
+  <description>Видиво — український відео- та аудіоплеєр для Samsung Smart TV (1080p/4K, пульт ДК, субтитри, HLS/DASH).</description>
+  <description xml:lang="en">Vydyvo — Ukrainian open-source video and audio player for Samsung Smart TV (1080p/4K, remote control, subtitles, HLS/DASH).</description>
+  <author href="https://joncarterisaman-source.github.io/vydyvo-video-player/website/" email="support@vydyvo.ua">Vydyvo Team</author>
+  <license href="https://opensource.org/licenses/MIT">MIT</license>
+  <tizen:privilege name="http://tizen.org/privilege/internet" />
+  <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice" />
+  <tizen:privilege name="http://tizen.org/privilege/application.launch" />
+  <tizen:profile name="tv-samsung" />
+  <tizen:setting screen-orientation="landscape"
+                 context-menu="disable"
+                 background-support="disable"
+                 encryption="disable"
+                 install-location="auto"
+                 hwkey-event="enable" />
+  <access origin="*" subdomains="true" />
+</widget>

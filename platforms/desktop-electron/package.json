@@ -1,9 +1,10 @@
 {
   "name": "vydyvo-desktop",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Видиво — український десктопний відеоплеєр (Linux, Windows та macOS)",
+  "homepage": "https://joncarterisaman-source.github.io/vydyvo-video-player/website/",
   "main": "main.js",
-  "author": "Видиво",
+  "author": "Vydyvo Team <support@vydyvo.ua>",
   "license": "MIT",
   "scripts": {
     "sync": "node ../../scripts/sync-web-assets.mjs web",
@@ -46,7 +47,7 @@
       ],
       "icon": "../../icons/icon-512.png",
       "category": "AudioVideo",
-      "maintainer": "Видиво <support@vydyvo.ua>",
+      "maintainer": "Vydyvo Team <support@vydyvo.ua>",
       "mimeTypes": [
         "video/mp4",
         "video/webm",

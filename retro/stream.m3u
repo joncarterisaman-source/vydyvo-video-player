@@ -1,0 +1,9 @@
+#EXTM3U
+#EXTINF:18,Видиво - Карпати на світанку
+../media/carpathians-dawn.mp4
+#EXTINF:16,Видиво - Вечірній Київ: вогні Дніпра
+../media/kyiv-evening.mp4
+#EXTINF:15,Видиво - Степові обрії України
+../media/steppe-horizons.mp4
+#EXTINF:-1,Видиво - Український ембієнт (MP3)
+../media/sample-ambient.mp3

@@ -169,11 +169,7 @@ class MainActivity : AppCompatActivity() {
         view.addJavascriptInterface(PlaybackBridge(), "VydyvoAndroid")
 
         view.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(
-                view: WebView?,
-                request: WebResourceRequest?
-            ): Boolean {
-                val uri = request?.url ?: return false
+            private fun handleExternalNavigation(uri: Uri): Boolean {
                 val host = uri.host ?: return false
                 if (host == "127.0.0.1" || host == "localhost") {
                     return false
@@ -184,6 +180,21 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: ActivityNotFoundException) {
                     false
                 }
+            }
+
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean {
+                val uri = request?.url ?: return false
+                return handleExternalNavigation(uri)
+            }
+
+            @Suppress("DEPRECATION")
+            @Deprecated("Required for Android 5.0-6.0 (API 21-23)")
+            override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+                val uri = url?.let { Uri.parse(it) } ?: return false
+                return handleExternalNavigation(uri)
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {

@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+
+    <!-- Warm anthracite background -->
+    <path
+        android:fillColor="#111315"
+        android:pathData="M0,0h320v180h-320z" />
+
+    <!-- Subtle golden & cobalt cinematic glow accents -->
+    <path
+        android:fillColor="#1B222C"
+        android:pathData="M0,0h320v90h-320z" />
+    <path
+        android:fillColor="#EAB348"
+        android:pathData="M0,174h320v6h-320z" />
+    <path
+        android:fillColor="#1E54C7"
+        android:pathData="M0,169h320v5h-320z" />
+
+    <!-- App emblem rounded square -->
+    <path
+        android:fillColor="#1E54C7"
+        android:pathData="M36,48h64a16,16 0 0,1 16,16v52a16,16 0 0,1 -16,16h-64a16,16 0 0,1 -16,-16v-52a16,16 0 0,1 16,-16z" />
+
+    <!-- Golden play triangle inside emblem -->
+    <path
+        android:fillColor="#F3C15A"
+        android:pathData="M56,66 L90,90 L56,114 Z" />
+
+    <!-- Geometric brand wordmark: ВИДИВО -->
+    <!-- В -->
+    <path
+        android:fillColor="#F6F4EF"
+        android:pathData="M134,68h14c6,0 10,3 10,9c0,4 -2,6 -5,7c4,1 6,4 6,8c0,6 -4,10 -11,10h-14z M141,74v7h6c2.5,0 4,-1.2 4,-3.5c0,-2.3 -1.5,-3.5 -4,-3.5z M141,87v9h7c3,0 4.5,-1.5 4.5,-4.5c0,-3 -1.5,-4.5 -4.5,-4.5z" />
+    <!-- И -->
+    <path
+        android:fillColor="#F6F4EF"
+        android:pathData="M165,68h7v21l12,-21h7v34h-7v-21l-12,21h-7z" />
+    <!-- Д -->
+    <path
+        android:fillColor="#F6F4EF"
+        android:pathData="M202,68h20v28h4v12h-6v-6h-18v6h-6v-12h3c2,-5 3,-12 3,-20z M209,74v4c0,7 -1,13 -2.5,18h8.5v-22z" />
+    <!-- И -->
+    <path
+        android:fillColor="#F6F4EF"
+        android:pathData="M231,68h7v21l12,-21h7v34h-7v-21l-12,21h-7z" />
+    <!-- В -->
+    <path
+        android:fillColor="#F6F4EF"
+        android:pathData="M263,68h14c6,0 10,3 10,9c0,4 -2,6 -5,7c4,1 6,4 6,8c0,6 -4,10 -11,10h-14z M270,74v7h6c2.5,0 4,-1.2 4,-3.5c0,-2.3 -1.5,-3.5 -4,-3.5z M270,87v9h7c3,0 4.5,-1.5 4.5,-4.5c0,-3 -1.5,-4.5 -4.5,-4.5z" />
+    <!-- О -->
+    <path
+        android:fillColor="#EAB348"
+        android:pathData="M293,85c0,-10 5,-17 13,-17c8,0 13,7 13,17c0,10 -5,17 -13,17c-8,0 -13,-7 -13,-17z M300,85c0,6.5 2.2,11 6,11c3.8,0 6,-4.5 6,-11c0,-6.5 -2.2,-11 -6,-11c-3.8,0 -6,4.5 -6,11z" />
+
+    <!-- Subtitle decorative gold bar under wordmark -->
+    <path
+        android:fillColor="#EAB348"
+        android:pathData="M134,116h92v4h-92z" />
+    <path
+        android:fillColor="#69A3FF"
+        android:pathData="M232,116h44v4h-44z" />
+</vector>

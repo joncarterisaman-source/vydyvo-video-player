@@ -15,8 +15,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 
-const CORE_FILES = ['index.html', 'manifest.webmanifest', 'sw.js'];
-const CORE_DIRS = ['styles', 'src', 'icons', 'media', 'vendor'];
+const CORE_FILES = ['index.html', 'manifest.webmanifest', 'sw.js', 'favicon.ico'];
+const CORE_DIRS = ['styles', 'src', 'icons', 'media', 'vendor', 'legacy', 'retro'];
 
 function parseArgs(argv) {
   const args = argv.slice(2);

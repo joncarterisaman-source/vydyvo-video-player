@@ -4,12 +4,16 @@
  * та медіафайли ніколи не перехоплюються, щоб зберегти коректне перемотування.
  */
 
-const CACHE_NAME = 'vydyvo-shell-v5';
+const CACHE_NAME = 'vydyvo-shell-v6';
 
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './manifest.webmanifest',
+  './legacy/index.html',
+  './legacy/legacy.css',
+  './legacy/legacy.js',
+  './retro/index.html',
   './vendor/hls.min.js',
   './vendor/dash.all.min.js',
   './vendor/mpegts.js',
@@ -22,6 +26,7 @@ const APP_SHELL_ASSETS = [
   './src/utils/formats.js',
   './src/utils/subtitles.js',
   './src/utils/playlists.js',
+  './src/utils/gamepad.js',
   './src/utils/url-validator.js',
   './src/utils/storage.js',
   './src/state/store.js',

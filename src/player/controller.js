@@ -19,6 +19,7 @@ import {
   parseSubtitleFileContent,
 } from '../utils/subtitles.js';
 import { deriveTitleFromUrl, validateVideoUrl } from '../utils/url-validator.js';
+import { createGamepadController } from '../utils/gamepad.js';
 import {
   parseAsxWplPlaylist,
   parseCueSheet,
@@ -2990,6 +2991,57 @@ export function createPlayerController({ dom, store, renderer }) {
             videoEl.pause();
             seekTo(0, { showOsdText: 'Зупинено', announceText: 'Відтворення зупинено' });
             return;
+          case 'ChannelUp':
+            event.preventDefault();
+            saveCurrentPlaybackProgress(true);
+            if (store.selectPrev()) {
+              hasUserInteracted = true;
+              refreshPlaylistUI();
+              loadCurrentVideo({ autoplay: true });
+            }
+            return;
+          case 'ChannelDown':
+            event.preventDefault();
+            saveCurrentPlaybackProgress(true);
+            if (store.selectNext()) {
+              hasUserInteracted = true;
+              refreshPlaylistUI();
+              loadCurrentVideo({ autoplay: true });
+            }
+            return;
+          case 'ColorF0Red':
+            event.preventDefault();
+            handleCcButton();
+            return;
+          case 'ColorF1Green':
+            event.preventDefault();
+            addBookmarkAtCurrent('', { fromQuickButton: false });
+            return;
+          case 'ColorF2Yellow': {
+            event.preventDefault();
+            const fitModes = ['contain', 'cover', '16:9', '4:3'];
+            const fitLabels = {
+              contain: 'Авто (Вписати)',
+              cover: 'Заповнити екран',
+              '16:9': '16:9',
+              '4:3': '4:3',
+            };
+            const curFit = store.getState().settings.videoFit || 'contain';
+            const nextFit = fitModes[(fitModes.indexOf(curFit) + 1) % fitModes.length];
+            store.updateSettings({ videoFit: nextFit });
+            renderer.renderVisualSettings(store.getState().settings);
+            renderer.showOsd(`Пропорції: ${fitLabels[nextFit]}`);
+            renderer.announce(`Співвідношення сторін: ${fitLabels[nextFit]}`);
+            return;
+          }
+          case 'ColorF3Blue':
+            event.preventDefault();
+            if (dom.formatsDialog?.open) {
+              dom.formatsDialog.close();
+            } else {
+              dom.btnOpenFormats?.click();
+            }
+            return;
           default:
             break;
         }
@@ -4044,6 +4096,55 @@ export function createPlayerController({ dom, store, renderer }) {
     );
   }
 
+  const gamepadController = createGamepadController({
+    togglePlay: () => togglePlay(),
+    toggleSubtitles: () => handleCcButton(),
+    toggleFullscreen: () => toggleFullscreen(),
+    prevVideo: () => {
+      saveCurrentPlaybackProgress(true);
+      if (store.selectPrev()) {
+        hasUserInteracted = true;
+        refreshPlaylistUI();
+        loadCurrentVideo({ autoplay: true });
+      }
+    },
+    nextVideo: () => {
+      saveCurrentPlaybackProgress(true);
+      if (store.selectNext()) {
+        hasUserInteracted = true;
+        refreshPlaylistUI();
+        loadCurrentVideo({ autoplay: true });
+      }
+    },
+    seekBackward: () => seekBy(-10),
+    seekForward: () => seekBy(10),
+    volumeUp: () => {
+      if (isIosVolumeReadOnly) {
+        renderer.showOsd('Керуйте гучністю кнопками пристрою');
+        return;
+      }
+      const { settings } = store.getState();
+      const basePct = settings.muted ? 0 : Math.round(settings.volume * 100);
+      setVolumePct(basePct + 10, { showOsd: true });
+    },
+    volumeDown: () => {
+      if (isIosVolumeReadOnly) {
+        renderer.showOsd('Керуйте гучністю кнопками пристрою');
+        return;
+      }
+      const { settings } = store.getState();
+      const basePct = settings.muted ? 0 : Math.round(settings.volume * 100);
+      setVolumePct(basePct - 10, { showOsd: true });
+    },
+    toggleShortcuts: () => {
+      if (dom.shortcutsDialog?.open) {
+        dom.shortcutsDialog.close();
+      } else {
+        dom.shortcutsDialog?.showModal();
+      }
+    },
+  });
+
   // === Ініціалізація та очищення (L-6) ===
   function init() {
     if (isIosVolumeReadOnly) {
@@ -4068,6 +4169,7 @@ export function createPlayerController({ dom, store, renderer }) {
     setupUiBindings();
     setupKeyboardShortcuts();
     setupMediaSessionHandlers();
+    gamepadController.start();
 
     refreshPlaylistUI();
     loadCurrentVideo({ autoplay: false });
@@ -4078,6 +4180,7 @@ export function createPlayerController({ dom, store, renderer }) {
     releaseWakeLock();
     destroyStreamingEngines();
     clearSleepTimer({ silent: true });
+    gamepadController.destroy();
     controllerAbort.abort();
     tracksAbortController?.abort();
     stopABMonitor();

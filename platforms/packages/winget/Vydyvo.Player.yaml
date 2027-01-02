@@ -1,0 +1,40 @@
+PackageIdentifier: Vydyvo.Player
+PackageVersion: 1.5.0
+PackageLocale: uk-UA
+Publisher: Vydyvo Team
+PublisherUrl: https://joncarterisaman-source.github.io/vydyvo-video-player/website/
+PublisherSupportUrl: https://github.com/joncarterisaman-source/vydyvo-video-player/issues
+Author: Vydyvo Team
+PackageName: Видиво
+PackageUrl: https://joncarterisaman-source.github.io/vydyvo-video-player/website/
+License: MIT
+LicenseUrl: https://github.com/joncarterisaman-source/vydyvo-video-player/blob/main/LICENSE
+ShortDescription: Український кросплатформенний відео- та аудіоплеєр із відкритим кодом (65+ форматів, 14 субтитрів, HLS/DASH, FFmpeg)
+Moniker: vydyvo
+Tags:
+  - video
+  - player
+  - audio
+  - subtitles
+  - hls
+  - dash
+  - ukrainian
+  - open-source
+Installers:
+  - Architecture: x64
+    InstallerType: portable
+    InstallerUrl: https://github.com/joncarterisaman-source/vydyvo-video-player/releases/download/v1.5.0/vydyvo-windows-amd64.exe
+    Commands:
+      - vydyvo
+  - Architecture: arm64
+    InstallerType: portable
+    InstallerUrl: https://github.com/joncarterisaman-source/vydyvo-video-player/releases/download/v1.5.0/vydyvo-windows-arm64.exe
+    Commands:
+      - vydyvo
+  - Architecture: x86
+    InstallerType: portable
+    InstallerUrl: https://github.com/joncarterisaman-source/vydyvo-video-player/releases/download/v1.5.0/vydyvo-windows-386.exe
+    Commands:
+      - vydyvo
+ManifestType: singleton
+ManifestVersion: 1.6.0

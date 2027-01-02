@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=edge">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Видиво (Класична версія) — Український відеоплеєр</title>
+  <link rel="icon" href="../icons/vydyvo.ico">
+  <link rel="stylesheet" href="legacy.css">
+</head>
+<body>
+  <div class="legacy-shell">
+    <div class="legacy-header">
+      <div class="legacy-brand">
+        <span class="legacy-logo" aria-hidden="true">&#9654;</span>
+        <span class="legacy-title">Видиво</span>
+        <span class="legacy-badge">Класична версія (2009–2017)</span>
+      </div>
+      <div class="legacy-nav">
+        <a class="legacy-nav-link" href="../">Сучасна версія</a>
+        <a class="legacy-nav-link" href="../retro/">Ретро-версія (HTML 3.2)</a>
+      </div>
+    </div>
+
+    <div class="legacy-main">
+      <div class="legacy-stage-box">
+        <video
+          id="legacy-video"
+          class="legacy-video"
+          controls
+          playsinline
+          webkit-playsinline
+          preload="metadata"
+          poster="../media/carpathians-poster.jpg"
+        >
+          <source src="../media/carpathians-dawn.mp4" type="video/mp4">
+          <source src="../media/carpathians-dawn.webm" type="video/webm">
+          <track kind="subtitles" srclang="uk" label="Українська" src="../media/carpathians-dawn.uk.vtt" default>
+          Ваш браузер не підтримує HTML5-відео.
+          <a href="../retro/">Перейти до Ретро-версії (прямі посилання)</a>.
+        </video>
+      </div>
+
+      <div class="legacy-controls" role="region" aria-label="Керування відтворенням">
+        <button id="legacy-btn-play" class="legacy-btn legacy-btn-primary" type="button">Відтворити</button>
+        <button id="legacy-btn-back" class="legacy-btn" type="button">&#8722;10 с</button>
+        <button id="legacy-btn-fwd" class="legacy-btn" type="button">+10 с</button>
+
+        <label class="legacy-speed-wrap" for="legacy-speed">
+          <span>Швидкість:</span>
+          <select id="legacy-speed" class="legacy-select">
+            <option value="0.5">0,5&times;</option>
+            <option value="0.75">0,75&times;</option>
+            <option value="1" selected>1&times;</option>
+            <option value="1.25">1,25&times;</option>
+            <option value="1.5">1,5&times;</option>
+            <option value="2">2&times;</option>
+          </select>
+        </label>
+
+        <button id="legacy-btn-fs" class="legacy-btn" type="button">На весь екран</button>
+
+        <label class="legacy-file-label" for="legacy-file-input">
+          <span>Відкрити файл</span>
+          <input id="legacy-file-input" class="legacy-file-input" type="file" accept="video/*,audio/*,.mp4,.webm,.ogg,.mp3">
+        </label>
+      </div>
+
+      <div class="legacy-info">
+        <h1 id="legacy-video-title" class="legacy-h1">Карпати на світанку</h1>
+        <p id="legacy-status" class="legacy-status">Готово до відтворення (00:00 / 00:00)</p>
+      </div>
+
+      <div class="legacy-playlist-box">
+        <h2 class="legacy-h2">Плейлист</h2>
+        <ul id="legacy-playlist" class="legacy-playlist"></ul>
+      </div>
+    </div>
+
+    <div class="legacy-footer">
+      <p>
+        Працює у Windows XP/Vista/7 (IE 9–11), Safari 5–11, iOS 6–14, Android 4–6, KaiOS, Windows Phone, PS3/PS4, Xbox One та Wii U.
+        Потрібна версія без JavaScript? <a href="../retro/">Відкрийте Ретро-версію «Видиво»</a>.
+      </p>
+    </div>
+  </div>
+
+  <script src="legacy.js"></script>
+</body>
+</html>

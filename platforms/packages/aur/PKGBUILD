@@ -1,0 +1,51 @@
+# Maintainer: Vydyvo Team <support@vydyvo.ua>
+pkgname=vydyvo
+pkgver=1.5.0
+pkgrel=1
+pkgdesc="Видиво — український кросплатформенний відео- та аудіоплеєр із відкритим кодом (65+ форматів, 14 субтитрів, HLS/DASH, FFmpeg)"
+arch=('x86_64' 'aarch64' 'armv7h' 'riscv64')
+url="https://joncarterisaman-source.github.io/vydyvo-video-player/website/"
+license=('MIT')
+depends=('glibc')
+optdepends=(
+  'ffmpeg: on-the-fly transcoding for AVI/WMV/VOB/RMVB/MKV (AC-3/DTS) and TUI playback'
+  'chromium: standalone desktop app-window mode'
+)
+makedepends=('go>=1.22' 'nodejs')
+source=("${pkgname}-${pkgver}.tar.gz::https://github.com/joncarterisaman-source/vydyvo-video-player/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "${srcdir}/vydyvo-video-player-${pkgver}"
+  node scripts/sync-web-assets.mjs platforms/desktop-go/web
+  cd platforms/desktop-go
+  CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "${srcdir}/vydyvo" .
+}
+
+check() {
+  "${srcdir}/vydyvo" --version
+  "${srcdir}/vydyvo" --headless-check
+}
+
+package() {
+  cd "${srcdir}/vydyvo-video-player-${pkgver}"
+  install -Dm755 "${srcdir}/vydyvo" "${pkgdir}/usr/bin/vydyvo"
+  install -Dm644 "icons/icon-512.png" "${pkgdir}/usr/share/icons/hicolor/512x512/apps/vydyvo.png"
+  install -Dm644 "icons/favicon.svg" "${pkgdir}/usr/share/icons/hicolor/scalable/apps/vydyvo.svg"
+  install -Dm644 "LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+
+  install -dm755 "${pkgdir}/usr/share/applications"
+  cat > "${pkgdir}/usr/share/applications/vydyvo.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Видиво
+GenericName=Відеоплеєр
+Comment=Український кросплатформенний відео- та аудіоплеєр
+Exec=/usr/bin/vydyvo %F
+Icon=vydyvo
+Terminal=false
+Categories=AudioVideo;Video;Player;
+MimeType=video/mp4;video/webm;video/ogg;video/x-matroska;video/quicktime;video/mp2t;video/x-flv;video/x-msvideo;video/x-ms-wmv;video/mpeg;application/vnd.apple.mpegurl;application/dash+xml;audio/mpeg;audio/flac;audio/wav;audio/mp4;audio/opus;
+StartupWMClass=vydyvo
+EOF
+}

@@ -45,6 +45,14 @@
   <script src="vendor/mpegts.js" defer></script>
 </head>
 <body>
+  <noscript>
+    <div style="background:#161614;color:#F5F3EC;padding:12px 16px;border-bottom:2px solid #F0B429;font-family:Arial,sans-serif;text-align:center;">
+      Браузер без JavaScript?
+      <a href="retro/index.html" style="color:#F0B429;font-weight:bold;margin-left:6px;">
+        Відкрийте Ретро-версію «Видиво» (HTML 3.2)
+      </a>
+    </div>
+  </noscript>
   <a class="skip-link" href="#player-stage">Перейти до відеоплеєра</a>
 
   <!-- Єдиний регіон живих оголошень для скрінрідерів -->
@@ -1127,6 +1135,62 @@
           </li>
         </ul>
       </section>
+
+      <section>
+        <h3 class="shortcuts-group-title">Геймпад (Xbox / PlayStation / Steam Deck / Switch)</h3>
+        <ul class="shortcuts-list">
+          <li class="shortcuts-row">
+            <span class="shortcuts-action">Відтворити / пауза</span>
+            <span class="shortcuts-keys"><kbd>A</kbd> / <kbd>✕</kbd></span>
+          </li>
+          <li class="shortcuts-row">
+            <span class="shortcuts-action">Перемкнути субтитри</span>
+            <span class="shortcuts-keys"><kbd>X</kbd> / <kbd>□</kbd></span>
+          </li>
+          <li class="shortcuts-row">
+            <span class="shortcuts-action">Повноекранний режим</span>
+            <span class="shortcuts-keys"><kbd>Y</kbd> / <kbd>△</kbd></span>
+          </li>
+          <li class="shortcuts-row">
+            <span class="shortcuts-action">Попереднє / наступне відео</span>
+            <span class="shortcuts-keys"><kbd>LB</kbd>/<kbd>L1</kbd> · <kbd>RB</kbd>/<kbd>R1</kbd></span>
+          </li>
+          <li class="shortcuts-row">
+            <span class="shortcuts-action">Назад / вперед на 10 с</span>
+            <span class="shortcuts-keys"><kbd>D-Pad ←</kbd> / <kbd>→</kbd></span>
+          </li>
+          <li class="shortcuts-row">
+            <span class="shortcuts-action">Гучність ±10%</span>
+            <span class="shortcuts-keys"><kbd>D-Pad ↑</kbd> / <kbd>↓</kbd></span>
+          </li>
+          <li class="shortcuts-row">
+            <span class="shortcuts-action">Показати / закрити довідку</span>
+            <span class="shortcuts-keys"><kbd>Start</kbd> / <kbd>Menu</kbd></span>
+          </li>
+        </ul>
+      </section>
+
+      <section>
+        <h3 class="shortcuts-group-title">Пульт Smart TV</h3>
+        <ul class="shortcuts-list">
+          <li class="shortcuts-row">
+            <span class="shortcuts-action">Назад / вперед на 10 с</span>
+            <span class="shortcuts-keys"><kbd>Rewind</kbd> / <kbd>FastForward</kbd></span>
+          </li>
+          <li class="shortcuts-row">
+            <span class="shortcuts-action">Попереднє / наступне відео</span>
+            <span class="shortcuts-keys"><kbd>CH+</kbd> / <kbd>CH−</kbd></span>
+          </li>
+          <li class="shortcuts-row">
+            <span class="shortcuts-action">Субтитри / Закладка</span>
+            <span class="shortcuts-keys"><kbd>Червона</kbd> / <kbd>Зелена</kbd></span>
+          </li>
+          <li class="shortcuts-row">
+            <span class="shortcuts-action">Пропорції / Діагностика форматів</span>
+            <span class="shortcuts-keys"><kbd>Жовта</kbd> / <kbd>Синя</kbd></span>
+          </li>
+        </ul>
+      </section>
     </div>
 
     <div class="dialog-footer">
@@ -1207,5 +1271,21 @@
   </dialog>
 
   <script type="module" src="src/main.js"></script>
+  <script nomodule>
+    (function () {
+      var bar = document.createElement('div');
+      bar.style.cssText = 'background:#161614;color:#F5F3EC;padding:12px 16px;border-bottom:2px solid #F0B429;font-family:Arial,sans-serif;text-align:center;';
+      var msg = document.createTextNode('Ваш браузер не підтримує сучасні ES-модулі. ');
+      var link = document.createElement('a');
+      link.href = 'legacy/index.html';
+      link.style.cssText = 'display:inline-block;margin:4px 8px;padding:6px 12px;background:#F0B429;color:#161614;font-weight:bold;text-decoration:none;border-radius:4px;';
+      link.appendChild(document.createTextNode('Відкрити Класичну версію «Видиво»'));
+      bar.appendChild(msg);
+      bar.appendChild(link);
+      if (document.body) {
+        document.body.insertBefore(bar, document.body.firstChild);
+      }
+    }());
+  </script>
 </body>
 </html>

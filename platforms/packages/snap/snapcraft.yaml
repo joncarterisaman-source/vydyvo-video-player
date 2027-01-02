@@ -1,0 +1,45 @@
+name: vydyvo
+base: core24
+version: '1.5.0'
+summary: Видиво — український кросплатформенний відео- та аудіоплеєр
+description: |
+  Вільний український медіаплеєр із відкритим кодом: 40+ відеоформатів,
+  25+ аудіоформатів, 4 потокові протоколи (HLS, MPEG-DASH, FLV, MPEG-TS),
+  14 форматів субтитрів і текстів, 5 форматів плейлистів, LAN-режим для
+  Smart TV і ретро-ПК, термінальний TUI-плеєр та локальний FFmpeg-транскодер.
+grade: stable
+confinement: strict
+license: MIT
+website: https://joncarterisaman-source.github.io/vydyvo-video-player/website/
+source-code: https://github.com/joncarterisaman-source/vydyvo-video-player
+issues: https://github.com/joncarterisaman-source/vydyvo-video-player/issues
+
+apps:
+  vydyvo:
+    command: bin/vydyvo
+    plugs:
+      - desktop
+      - desktop-legacy
+      - wayland
+      - x11
+      - audio-playback
+      - network
+      - network-bind
+      - home
+      - removable-media
+      - opengl
+
+parts:
+  vydyvo:
+    plugin: nil
+    source: .
+    build-snaps:
+      - go/1.24/stable
+      - node/22/stable
+    stage-packages:
+      - ffmpeg
+    override-build: |
+      node scripts/sync-web-assets.mjs platforms/desktop-go/web
+      cd platforms/desktop-go
+      CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "${CRAFT_PART_INSTALL}/bin/vydyvo" .
+      install -Dm644 ../../icons/icon-512.png "${CRAFT_PART_INSTALL}/meta/gui/icon.png"

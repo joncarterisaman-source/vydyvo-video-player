@@ -1,4 +1,4 @@
-name: Мультиплатформна збірка та реліз (Android, Linux, Windows, macOS, iOS/iPadOS)
+name: Мультиплатформна збірка та реліз — Усі платформи всіх часів
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   test-web:
-    name: Перевірка веб-ядра (Unit + Syntax)
+    name: Перевірка веб-ядра (Unit + Legacy ES5 + Retro + Syntax)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,7 +22,7 @@ jobs:
       - run: npm test
 
   build-desktop-go:
-    name: Десктопні бінарники (Linux, Windows & macOS Go)
+    name: Універсальні Go-бінарники (39 цілей — Win/Mac/Linux/BSD/Unix/Plan 9)
     needs: test-web
     runs-on: ubuntu-latest
     steps:
@@ -32,25 +32,66 @@ jobs:
           node-version: 22
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.22'
-      - name: Синхронізувати веб-асети (MP4 + WebM)
+          go-version: '1.24'
+      - name: Синхронізувати веб-асети (Modern + Legacy + Retro + MP4/WebM)
         run: node scripts/sync-web-assets.mjs platforms/desktop-go/web
-      - name: Скомпілювати Linux, Windows і macOS бінарники
-        working-directory: platforms/desktop-go
+      - name: Скомпілювати всі 39 ОС та архітектур CPU
         run: |
-          mkdir -p ../../release-artifacts
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "-s -w" -o ../../release-artifacts/vydyvo-linux-amd64 .
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags "-s -w" -o ../../release-artifacts/vydyvo-linux-arm64 .
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags "-H=windowsgui -s -w" -o ../../release-artifacts/vydyvo-windows-amd64.exe .
-          CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -ldflags "-H=windowsgui -s -w" -o ../../release-artifacts/vydyvo-windows-arm64.exe .
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags "-s -w" -o ../../release-artifacts/vydyvo-macos-arm64 .
-          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -ldflags "-s -w" -o ../../release-artifacts/vydyvo-macos-amd64 .
-          chmod +x ../../release-artifacts/vydyvo-linux-amd64
-          ../../release-artifacts/vydyvo-linux-amd64 --headless-check
+          mkdir -p go-all release-artifacts
+          bash platforms/desktop-go/build-all-eras.sh --dist go-all
+          chmod +x go-all/vydyvo-linux-amd64
+          ./go-all/vydyvo-linux-amd64 --version
+          ./go-all/vydyvo-linux-amd64 --headless-check
+          # Флагманські бінарники — окремими файлами
+          for bin in \
+            vydyvo-windows-amd64.exe \
+            vydyvo-windows-arm64.exe \
+            vydyvo-windows-386.exe \
+            vydyvo-macos-arm64 \
+            vydyvo-macos-amd64 \
+            vydyvo-linux-amd64 \
+            vydyvo-linux-arm64 \
+            vydyvo-linux-386 \
+            vydyvo-linux-armv7 \
+            vydyvo-linux-riscv64; do
+            cp "go-all/${bin}" "release-artifacts/${bin}"
+          done
+          # Архіви усіх BSD, Enterprise Unix, Plan 9 та рідкісних Linux CPU
+          tar -czf release-artifacts/vydyvo-bsd-unix-plan9-all.tar.gz -C go-all \
+            vydyvo-freebsd-amd64 vydyvo-freebsd-arm64 vydyvo-freebsd-386 vydyvo-freebsd-arm vydyvo-freebsd-riscv64 \
+            vydyvo-openbsd-amd64 vydyvo-openbsd-arm64 vydyvo-openbsd-386 vydyvo-openbsd-arm \
+            vydyvo-netbsd-amd64 vydyvo-netbsd-arm64 vydyvo-netbsd-386 vydyvo-netbsd-arm \
+            vydyvo-dragonfly-amd64 \
+            vydyvo-solaris-amd64 vydyvo-illumos-amd64 vydyvo-aix-ppc64 \
+            vydyvo-plan9-amd64 vydyvo-plan9-386 vydyvo-plan9-arm
+          tar -czf release-artifacts/vydyvo-linux-exotic-arches.tar.gz -C go-all \
+            vydyvo-linux-armv6 vydyvo-linux-ppc64le vydyvo-linux-ppc64 vydyvo-linux-s390x \
+            vydyvo-linux-mips vydyvo-linux-mipsle vydyvo-linux-mips64 vydyvo-linux-mips64le \
+            vydyvo-linux-loong64
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-go-binaries
+          name: desktop-go-all-eras
           path: release-artifacts/*
+
+  build-smart-tv-and-cli:
+    name: Smart TV (Samsung Tizen .wgt & LG webOS) + POSIX CLI
+    needs: test-web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Зібрати пакети Smart TV та POSIX CLI
+        run: |
+          mkdir -p tv-artifacts
+          bash platforms/smart-tv/build-smart-tv.sh --out tv-artifacts
+          cp platforms/posix-cli/vydyvo.sh tv-artifacts/vydyvo-posix-cli.sh
+          sh -n tv-artifacts/vydyvo-posix-cli.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smart-tv-and-cli
+          path: tv-artifacts/*
 
   build-electron-linux:
     name: Electron Linux (.AppImage & .deb)
@@ -93,18 +134,22 @@ jobs:
           path: platforms/desktop-electron/dist/*.exe
 
   build-android:
-    name: Android (.apk)
+    name: Android 5.0+ & Android TV / Fire TV (.apk)
     needs: test-web
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
-      - name: Зібрати Android APK
-        working-directory: platforms/android
+      - name: Синхронізувати веб-асети та зібрати Android APK
         run: |
+          node scripts/sync-web-assets.mjs platforms/android/app/src/main/assets/www --no-webm
+          cd platforms/android
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
           cp app/build/outputs/apk/debug/app-debug.apk ../../vydyvo-android.apk
@@ -174,7 +219,7 @@ jobs:
   publish-release:
     name: Опублікувати GitHub Release
     if: always() && startsWith(github.ref, 'refs/tags/v') && needs.test-web.result == 'success'
-    needs: [test-web, build-desktop-go, build-electron-linux, build-electron-windows, build-android, package-ios-source, build-ios-ipad]
+    needs: [test-web, build-desktop-go, build-smart-tv-and-cli, build-electron-linux, build-electron-windows, build-android, package-ios-source, build-ios-ipad]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -186,6 +231,6 @@ jobs:
       - name: Опублікувати артефакти у реліз
         uses: softprops/action-gh-release@v2
         with:
-          name: "Видиво ${{ github.ref_name }} — Український відеоплеєр (Android, Windows, Linux, macOS, iPhone 11 & iPad)"
+          name: "Видиво ${{ github.ref_name }} — Усі платформи всіх часів (39 ОС/CPU, Android TV, iOS, Smart TV, Legacy & Retro)"
           generate_release_notes: true
           files: all-artifacts/*
