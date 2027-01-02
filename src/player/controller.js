@@ -13,11 +13,16 @@ import {
   getStableVideoKey,
 } from '../state/store.js';
 import { clamp, formatSpeedUk, formatTime } from '../utils/time.js';
-import { parseSubtitleFileContent } from '../utils/subtitles.js';
+import {
+  decodeSubtitleBytes,
+  getOffsetActiveCues,
+  parseSubtitleFileContent,
+} from '../utils/subtitles.js';
 import { deriveTitleFromUrl, validateVideoUrl } from '../utils/url-validator.js';
 
-const VIDEO_EXT_RE = /\.(mp4|webm|ogg|ogv|mov|mkv|m4v)$/i;
-const SUBTITLE_EXT_RE = /\.(vtt|srt)$/i;
+const VIDEO_EXT_RE = /\.(mp4|m4v|webm|ogg|ogv|mov|mkv|avi|ts|m3u8|mp3|wav|flac|m4a|opus)$/i;
+const AUDIO_EXT_RE = /\.(mp3|wav|flac|m4a|opus)$/i;
+const SUBTITLE_EXT_RE = /\.(vtt|srt|ass|ssa|sbv)$/i;
 const FRAME_STEP_SECONDS = 1 / 30;
 const MAX_SUBTITLE_BYTES = 5 * 1024 * 1024; // 5 МБ (M-8)
 
@@ -147,6 +152,22 @@ export function resolvePlayableSource(video, canPlayType) {
 }
 
 /**
+ * Перевіряє, чи є посилання або шлях HLS-потоком (.m3u8), ігноруючи query та hash.
+ * @param {string} src
+ * @returns {boolean}
+ */
+export function isHlsSource(src) {
+  if (typeof src !== 'string' || !src.trim()) return false;
+  const trimmed = src.trim();
+  try {
+    const parsed = new URL(trimmed, 'http://localhost');
+    return parsed.pathname.toLowerCase().endsWith('.m3u8');
+  } catch {
+    return trimmed.split(/[?#]/)[0].toLowerCase().endsWith('.m3u8');
+  }
+}
+
+/**
  * Ініціалізує контролер плеєра.
  * @param {{ dom: Record<string, HTMLElement>, store: ReturnType<import('../state/store.js').createStore>, renderer: ReturnType<import('../ui/renderer.js').createRenderer> }} deps
  */
@@ -215,6 +236,11 @@ export function createPlayerController({ dom, store, renderer }) {
   let touchTapTimer = null;
   let touchSeekAccum = 0;
   let abRafId = null;
+  let hlsInstance = null;
+  let wakeLockSentinel = null;
+  let sleepMode = 'off';
+  let sleepDeadlineMs = 0;
+  let sleepTimerInterval = null;
 
   // === Допоміжні перевірки стану ===
   function isSettingsOpen() {
@@ -676,7 +702,15 @@ export function createPlayerController({ dom, store, renderer }) {
     }
 
     const activeTrack = getActiveTextTrack();
-    const cues = activeTrack && activeTrack.activeCues ? Array.from(activeTrack.activeCues) : [];
+    let cues = [];
+    if (activeTrack) {
+      const offset = Number(settings.subtitleOffset || 0);
+      if (offset !== 0 && activeTrack.cues && activeTrack.cues.length > 0) {
+        cues = getOffsetActiveCues(activeTrack.cues, videoEl.currentTime || 0, offset);
+      } else if (activeTrack.activeCues) {
+        cues = Array.from(activeTrack.activeCues);
+      }
+    }
     const signature = cues.map((c) => `${c.startTime}:${c.endTime}:${c.text}`).join('|');
 
     if (!force && signature === lastCueSignature) return;
@@ -687,6 +721,133 @@ export function createPlayerController({ dom, store, renderer }) {
       bg: settings.subtitleBg,
       hidden: false,
     });
+  }
+
+  // === Screen Wake Lock + iOS Idle Timer Bridge ===
+  function notifyIosIdleTimer(disabled) {
+    try {
+      window.webkit?.messageHandlers?.vydyvoIdleTimer?.postMessage(Boolean(disabled));
+    } catch {
+      /* Поза iOS WKWebView */
+    }
+  }
+
+  async function acquireWakeLock() {
+    notifyIosIdleTimer(true);
+    if (document.hidden || typeof navigator === 'undefined' || !navigator.wakeLock) return;
+    if (wakeLockSentinel) return;
+    try {
+      wakeLockSentinel = await navigator.wakeLock.request('screen');
+      wakeLockSentinel.addEventListener('release', () => {
+        wakeLockSentinel = null;
+      });
+    } catch {
+      /* Wake Lock недоступний або відхилений браузером */
+    }
+  }
+
+  function releaseWakeLock() {
+    notifyIosIdleTimer(false);
+    if (!wakeLockSentinel) return;
+    const sentinel = wakeLockSentinel;
+    wakeLockSentinel = null;
+    sentinel.release().catch(() => {});
+  }
+
+  // === HLS.js життєвий цикл ===
+  function destroyHls() {
+    if (hlsInstance) {
+      try {
+        hlsInstance.destroy();
+      } catch {
+        /* Ігноруємо помилки знищення */
+      }
+      hlsInstance = null;
+    }
+    renderer.renderHlsLevels([], -1, { onSelect: () => {} });
+  }
+
+  // === Таймер сну ===
+  function clearSleepTimer({ silent = false } = {}) {
+    if (sleepTimerInterval) {
+      clearInterval(sleepTimerInterval);
+      sleepTimerInterval = null;
+    }
+    const wasActive = sleepMode !== 'off';
+    sleepMode = 'off';
+    sleepDeadlineMs = 0;
+    renderer.renderSleepTimer({ mode: 'off', label: '' });
+    if (!silent && wasActive) {
+      renderer.showOsd('Таймер сну вимкнено');
+      renderer.announce('Таймер сну вимкнено');
+    }
+  }
+
+  function updateSleepBadge() {
+    if (sleepMode === 'off') {
+      renderer.renderSleepTimer({ mode: 'off', label: '' });
+      return;
+    }
+    if (sleepMode === 'end') {
+      renderer.renderSleepTimer({ mode: 'end', label: 'Сон: кінець відео' });
+      return;
+    }
+    const remainingSec = Math.max(0, Math.ceil((sleepDeadlineMs - Date.now()) / 1000));
+    if (remainingSec <= 0) {
+      clearSleepTimer({ silent: true });
+      if (!videoEl.paused) {
+        videoEl.pause();
+      }
+      renderer.showToast({ message: 'Таймер сну спрацював — відтворення поставлено на паузу.', type: 'status' });
+      renderer.announce('Таймер сну спрацював, відтворення призупинено');
+      return;
+    }
+    renderer.renderSleepTimer({ mode: sleepMode, label: `Сон: ${formatTime(remainingSec)}` });
+  }
+
+  function setSleepTimer(mode) {
+    if (sleepTimerInterval) {
+      clearInterval(sleepTimerInterval);
+      sleepTimerInterval = null;
+    }
+    if (!mode || mode === 'off') {
+      clearSleepTimer({ silent: false });
+      return;
+    }
+    sleepMode = mode;
+    if (mode === 'end') {
+      sleepDeadlineMs = 0;
+      updateSleepBadge();
+      renderer.showOsd('Таймер сну: кінець відео');
+      renderer.announce('Таймер сну встановлено на кінець відео');
+      return;
+    }
+    const minutes = Number(mode);
+    if (!Number.isFinite(minutes) || minutes <= 0) {
+      clearSleepTimer({ silent: true });
+      return;
+    }
+    sleepDeadlineMs = Date.now() + minutes * 60 * 1000;
+    updateSleepBadge();
+    sleepTimerInterval = window.setInterval(updateSleepBadge, 1000);
+    renderer.showOsd(`Таймер сну: ${minutes} хв`);
+    renderer.announce(`Таймер сну встановлено на ${minutes} хвилин`);
+  }
+
+  // === Зсув синхронізації субтитрів (G / H) ===
+  function setSubtitleOffset(nextOffset, { showOsd = true } = {}) {
+    const clamped = Math.round(clamp(nextOffset, -5, 5) * 4) / 4;
+    store.updateSettings({ subtitleOffset: clamped });
+    renderer.renderSubtitleOffset(clamped);
+    syncActiveCues(true);
+    if (showOsd) {
+      const text =
+        clamped === 0
+          ? 'Синхронізація субтитрів: 0 с'
+          : `Субтитри ${clamped > 0 ? '+' : '−'}${Math.abs(clamped).toFixed(2).replace('.', ',').replace(/,?0+$/, '')} с`;
+      renderer.showOsd(text);
+      renderer.announce(text);
+    }
   }
 
   function rebuildVideoTracks(video, expectedGen = loadGeneration) {
@@ -790,7 +951,7 @@ export function createPlayerController({ dom, store, renderer }) {
     }, 1000);
   }
 
-  // === Завантаження поточного відео (B-8 + Media Session + Resume Playback) ===
+  // === Завантаження поточного відео (B-8 + HLS + Audio Mode + Media Session + Resume) ===
   function loadCurrentVideo({ autoplay = false } = {}) {
     loadGeneration += 1;
     const gen = loadGeneration;
@@ -799,6 +960,7 @@ export function createPlayerController({ dom, store, renderer }) {
     videoEl.dataset.loadGen = String(gen);
     retriedWithoutCors = false;
     retriedWithFallbackSrc = false;
+    destroyHls();
     stopABMonitor();
     cancelAutonext();
     clearWaitingTimer();
@@ -814,12 +976,13 @@ export function createPlayerController({ dom, store, renderer }) {
       videoEl.removeAttribute('poster');
       videoEl.load();
       rebuildVideoTracks(null, gen);
+      renderer.renderAudioMode(false, '');
       renderer.renderLoading(false);
       renderer.renderVideoMeta(null);
       renderer.renderTimeAndSeek({ currentTime: 0, duration: 0, isLoading: false, isScrubbing: false });
       renderer.renderPlayState({ paused: true, ended: false });
       renderer.renderChapters(null, -1, { onSeek: handleChapterSeek });
-      renderer.renderBookmarks([], { onSeek: handleBookmarkSeek, onDelete: handleDeleteBookmark });
+      renderer.renderBookmarks([], { onSeek: handleBookmarkSeek, onEdit: handleEditBookmark, onDelete: handleDeleteBookmark });
       renderer.renderSubtitleControls(null, state.settings, { onSelectTrack: handleSelectSubtitleTrack });
       renderer.renderABLoop(state.abLoop, 0);
       renderer.renderSeekMarkers(null, [], 0);
@@ -834,6 +997,7 @@ export function createPlayerController({ dom, store, renderer }) {
     isLoading = true;
     activeChapterIndex = getActiveChapterIndex(video, 0);
 
+    renderer.renderAudioMode(Boolean(video.isAudio), video.title);
     renderer.renderLoading(true);
     renderer.renderVideoMeta(video);
     renderer.renderTimeAndSeek({ currentTime: 0, duration: 0, isLoading: true, isScrubbing: false });
@@ -844,6 +1008,7 @@ export function createPlayerController({ dom, store, renderer }) {
     renderer.renderBookmarks(bookmarks, {
       highlightId: highlightedBookmarkId,
       onSeek: handleBookmarkSeek,
+      onEdit: handleEditBookmark,
       onDelete: handleDeleteBookmark,
     });
     renderer.renderSubtitleControls(video, state.settings, { onSelectTrack: handleSelectSubtitleTrack });
@@ -863,9 +1028,65 @@ export function createPlayerController({ dom, store, renderer }) {
       typeof videoEl.canPlayType === 'function' ? videoEl.canPlayType(mime) : '',
     );
     retriedWithFallbackSrc = Boolean(video.fallbackSrc && chosenSrc === video.fallbackSrc);
-    videoEl.src = chosenSrc;
+
     rebuildVideoTracks(video, gen);
     applySettingsToVideoElement();
+
+    if (isHlsSource(chosenSrc)) {
+      const canNativeHls =
+        typeof videoEl.canPlayType === 'function' &&
+        videoEl.canPlayType('application/vnd.apple.mpegurl') !== '';
+
+      if (canNativeHls) {
+        videoEl.src = chosenSrc;
+        videoEl.load();
+        if (autoplay) safePlay(gen);
+        return;
+      }
+
+      if (typeof window.Hls === 'function' && window.Hls.isSupported()) {
+        const HlsCtor = window.Hls;
+        hlsInstance = new HlsCtor();
+        hlsInstance.loadSource(chosenSrc);
+        hlsInstance.attachMedia(videoEl);
+
+        hlsInstance.on(HlsCtor.Events.MANIFEST_PARSED, (_evt, data) => {
+          if (!isActiveGeneration(gen)) return;
+          const levels = Array.isArray(data?.levels) ? data.levels : [];
+          renderer.renderHlsLevels(levels, hlsInstance ? hlsInstance.currentLevel : -1, {
+            onSelect: (levelIdx) => {
+              if (!hlsInstance) return;
+              hlsInstance.currentLevel = levelIdx;
+              const label = levelIdx === -1 ? 'Авто' : levels[levelIdx]?.height ? `${levels[levelIdx].height}p` : `Рівень ${levelIdx + 1}`;
+              renderer.showOsd(`Якість HLS: ${label}`);
+              renderer.announce(`Якість HLS: ${label}`);
+            },
+          });
+          if (autoplay) safePlay(gen);
+        });
+
+        hlsInstance.on(HlsCtor.Events.ERROR, (_evt, data) => {
+          if (!isActiveGeneration(gen) || !data?.fatal) return;
+          if (data.type === HlsCtor.ErrorTypes.NETWORK_ERROR) {
+            hlsInstance?.startLoad();
+            return;
+          }
+          if (data.type === HlsCtor.ErrorTypes.MEDIA_ERROR) {
+            hlsInstance?.recoverMediaError();
+            return;
+          }
+          destroyHls();
+          isLoading = false;
+          renderer.renderLoading(false);
+          const msg = 'Не вдалося відтворити HLS-потік (.m3u8). Перевірте посилання або доступність сервера.';
+          renderer.renderError(msg);
+          renderer.announce(`Помилка HLS: ${msg}`);
+        });
+        return;
+      }
+    }
+
+    videoEl.src = chosenSrc;
     videoEl.load();
 
     if (autoplay) {
@@ -1113,11 +1334,12 @@ export function createPlayerController({ dom, store, renderer }) {
     let blobUrl = '';
 
     try {
-      const text = await file.text();
+      const buffer = await file.arrayBuffer();
+      const text = decodeSubtitleBytes(buffer);
       const { vttContent } = parseSubtitleFileContent(text, file.name);
       const blob = new Blob([vttContent], { type: 'text/vtt;charset=utf-8' });
       blobUrl = URL.createObjectURL(blob);
-      const cleanName = file.name.replace(/\.(vtt|srt)$/i, '') || 'Зовнішні субтитри';
+      const cleanName = file.name.replace(SUBTITLE_EXT_RE, '') || 'Зовнішні субтитри';
 
       const added = store.addSubtitleTrack(targetVideoId, {
         label: cleanName,
@@ -1141,6 +1363,7 @@ export function createPlayerController({ dom, store, renderer }) {
           duration: getDuration(),
           videoWidth: videoEl.videoWidth,
           videoHeight: videoEl.videoHeight,
+          isAudio: Boolean(currentVideo.isAudio || videoEl.videoWidth === 0),
         });
       }
 
@@ -1154,23 +1377,26 @@ export function createPlayerController({ dom, store, renderer }) {
         URL.revokeObjectURL(blobUrl);
       }
       renderer.showToast({
-        message: `Не вдалося прочитати файл субтитрів «${file.name}». Переконайтеся, що файл у кодуванні UTF-8 має коректний формат SRT або WebVTT.`,
+        message: `Не вдалося прочитати файл субтитрів «${file.name}». Підтримуються формати WebVTT, SRT, ASS/SSA та SBV (UTF-8, UTF-16, Windows-1251).`,
         type: 'error',
       });
     }
   }
 
-  // === Локальні відеофайли, зовнішній міст та URL ===
+  // === Локальні медіафайли, зовнішній міст та URL ===
   function importVideoFiles(files) {
     const entries = files.map((file) => {
       const src = URL.createObjectURL(file);
       const title = file.name.replace(VIDEO_EXT_RE, '').trim() || file.name;
+      const isAudio = AUDIO_EXT_RE.test(file.name) || file.type.startsWith('audio/');
       return {
         title,
         src,
         isObjectUrl: true,
         fileName: file.name,
         fileSize: file.size,
+        mimeType: file.type,
+        isAudio,
       };
     });
 
@@ -1180,7 +1406,7 @@ export function createPlayerController({ dom, store, renderer }) {
     store.addLocalVideos(entries);
     refreshPlaylistUI();
     loadCurrentVideo({ autoplay: true });
-    renderer.announce(`Додано відео: ${entries[0].title}`);
+    renderer.announce(`Додано медіа: ${entries[0].title}`);
   }
 
   /**
@@ -1223,7 +1449,7 @@ export function createPlayerController({ dom, store, renderer }) {
     ]);
     refreshPlaylistUI();
     loadCurrentVideo({ autoplay: opts?.autoplay !== false });
-    renderer.announce(`Відкрито відео: ${cleanTitle}`);
+    renderer.announce(`Відкрито медіа: ${cleanTitle}`);
     return true;
   }
 
@@ -1238,7 +1464,11 @@ export function createPlayerController({ dom, store, renderer }) {
     for (const file of files) {
       if (SUBTITLE_EXT_RE.test(file.name) || file.type === 'text/vtt') {
         subtitleFiles.push(file);
-      } else if (VIDEO_EXT_RE.test(file.name) || file.type.startsWith('video/')) {
+      } else if (
+        VIDEO_EXT_RE.test(file.name) ||
+        file.type.startsWith('video/') ||
+        file.type.startsWith('audio/')
+      ) {
         videoFiles.push(file);
       } else {
         unsupported.push(file);
@@ -1255,7 +1485,7 @@ export function createPlayerController({ dom, store, renderer }) {
 
     for (const badFile of unsupported) {
       renderer.showToast({
-        message: `Файл «${badFile.name}» не розпізнано. Перетягніть відео (.mp4, .webm, .ogg, .mov, .mkv) або субтитри (.vtt, .srt).`,
+        message: `Файл «${badFile.name}» не розпізнано. Перетягніть відео, аудіо (.mp3, .flac, .wav) або субтитри (.vtt, .srt, .ass, .sbv).`,
         type: 'error',
       });
     }
@@ -1398,12 +1628,62 @@ export function createPlayerController({ dom, store, renderer }) {
     });
   }
 
+  function handleEditBookmark(bookmark) {
+    const video = store.getCurrentVideo();
+    if (!video || !bookmark) return;
+    const edited = window.prompt(
+      `Редагувати нотатку для позначки ${formatTime(bookmark.time)}:`,
+      bookmark.note || '',
+    );
+    if (edited === null) return;
+    const key = getStableVideoKey(video);
+    const updated = store.updateBookmarkNote(key, bookmark.id, edited);
+    if (!updated) return;
+    refreshBookmarksUI();
+    renderer.showToast({ message: 'Нотатку закладки оновлено', type: 'success' });
+    renderer.announce('Нотатку закладки оновлено');
+  }
+
+  function exportBookmarksTxt() {
+    const video = store.getCurrentVideo();
+    if (!video) return;
+    const list = store.getBookmarks(getStableVideoKey(video));
+    if (list.length === 0) {
+      renderer.showToast({ message: 'Немає закладок для експорту.', type: 'status' });
+      return;
+    }
+
+    const lines = [
+      `Видиво — Закладки: ${video.title}`,
+      '',
+      ...list.map((bm) => `${formatTime(bm.time)} — ${bm.note || `Позначка на ${formatTime(bm.time)}`}`),
+      '',
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
+    const blobUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const safeName = (video.title || 'vydyvo')
+      .toLowerCase()
+      .replace(/[^a-zа-яіїєґ0-9]+/gi, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40) || 'zakladky';
+    link.href = blobUrl;
+    link.download = `vydyvo-${safeName}-zakladky.txt`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+    renderer.showToast({ message: 'Закладки експортовано у .txt', type: 'success' });
+    renderer.announce('Закладки збережено у текстовий файл');
+  }
+
   function refreshBookmarksUI() {
     const video = store.getCurrentVideo();
     const list = video ? store.getBookmarks(getStableVideoKey(video)) : [];
     renderer.renderBookmarks(list, {
       highlightId: highlightedBookmarkId,
       onSeek: handleBookmarkSeek,
+      onEdit: handleEditBookmark,
       onDelete: handleDeleteBookmark,
     });
   }
@@ -1604,6 +1884,45 @@ export function createPlayerController({ dom, store, renderer }) {
           event.preventDefault();
           event.stopPropagation();
           activateTab(tabButtons[nextIdx].id, true);
+        },
+        { signal: globalSignal },
+      );
+    });
+
+    // Вкладки всередині #settings-popover (Відтворення | Субтитри | Зображення)
+    const settingsTabButtons = Array.from(
+      document.querySelectorAll('.settings-tabs [role="tab"]'),
+    );
+    const activateSettingsTab = (tabId, focusTab = true) => {
+      settingsTabButtons.forEach((btn) => {
+        const selected = btn.id === tabId;
+        btn.setAttribute('aria-selected', selected ? 'true' : 'false');
+        btn.setAttribute('tabindex', selected ? '0' : '-1');
+        const panelId = btn.getAttribute('aria-controls');
+        const panel = panelId ? document.getElementById(panelId) : null;
+        if (panel) panel.hidden = !selected;
+        if (selected && focusTab) btn.focus();
+      });
+    };
+
+    settingsTabButtons.forEach((btn, idx) => {
+      btn.addEventListener('click', () => activateSettingsTab(btn.id, false), {
+        signal: globalSignal,
+      });
+      btn.addEventListener(
+        'keydown',
+        (event) => {
+          let nextIdx = -1;
+          if (event.key === 'ArrowRight') nextIdx = (idx + 1) % settingsTabButtons.length;
+          else if (event.key === 'ArrowLeft')
+            nextIdx = (idx - 1 + settingsTabButtons.length) % settingsTabButtons.length;
+          else if (event.key === 'Home') nextIdx = 0;
+          else if (event.key === 'End') nextIdx = settingsTabButtons.length - 1;
+          else return;
+
+          event.preventDefault();
+          event.stopPropagation();
+          activateSettingsTab(settingsTabButtons[nextIdx].id, true);
         },
         { signal: globalSignal },
       );
@@ -1822,11 +2141,14 @@ export function createPlayerController({ dom, store, renderer }) {
         syncActiveCues(true);
 
         const bookmarks = store.getBookmarks(storageKey);
+        const isAudioTrack = Boolean(current.isAudio || videoEl.videoWidth === 0);
+        renderer.renderAudioMode(isAudioTrack, current.title);
         renderer.renderLoading(false);
         renderer.renderVideoMeta(current, {
           duration,
           videoWidth: videoEl.videoWidth,
           videoHeight: videoEl.videoHeight,
+          isAudio: isAudioTrack,
         });
         renderer.renderTimeAndSeek({
           currentTime: videoEl.currentTime,
@@ -1893,6 +2215,7 @@ export function createPlayerController({ dom, store, renderer }) {
         renderer.renderPlayState({ paused: false, ended: false });
         updateMediaSessionPlaybackState('playing');
         updateMediaSessionPositionState();
+        acquireWakeLock();
         startABMonitor();
         scheduleHideControls();
       },
@@ -1907,6 +2230,7 @@ export function createPlayerController({ dom, store, renderer }) {
         renderer.renderPlayState({ paused: false, ended: false });
         updateMediaSessionPlaybackState('playing');
         updateMediaSessionPositionState();
+        acquireWakeLock();
         startABMonitor();
         scheduleHideControls();
       },
@@ -1917,6 +2241,7 @@ export function createPlayerController({ dom, store, renderer }) {
       'pause',
       () => {
         stopABMonitor();
+        releaseWakeLock();
         saveCurrentPlaybackProgress(true);
         renderer.renderPlayState({ paused: true, ended: videoEl.ended });
         updateMediaSessionPlaybackState('paused');
@@ -1979,9 +2304,23 @@ export function createPlayerController({ dom, store, renderer }) {
       'ended',
       () => {
         stopABMonitor();
+        releaseWakeLock();
         const current = store.getCurrentVideo();
         if (current) {
           store.clearProgress(getStableVideoKey(current));
+        }
+
+        if (sleepMode === 'end') {
+          clearSleepTimer({ silent: true });
+          renderer.renderPlayState({ paused: true, ended: true });
+          updateMediaSessionPlaybackState('paused');
+          showControls(true);
+          renderer.showToast({
+            message: 'Таймер сну: відтворення зупинено після завершення відео.',
+            type: 'status',
+          });
+          renderer.announce('Таймер сну зупинив відтворення після завершення відео');
+          return;
         }
 
         const { abLoop, settings } = store.getState();
@@ -2161,16 +2500,20 @@ export function createPlayerController({ dom, store, renderer }) {
             if (zone === 'left') {
               touchSeekAccum = touchSeekAccum <= 0 ? touchSeekAccum - 10 : -10;
               const next = clamp((videoEl.currentTime || 0) - 10, 0, getDuration());
+              const label = `−${Math.abs(touchSeekAccum)} с`;
+              renderer.showTapRipple('left', label);
               seekTo(next, {
-                showOsdText: `−${Math.abs(touchSeekAccum)} с`,
+                showOsdText: label,
                 osdPosition: 'left',
                 announceText: `Перемотано на -10 секунд, поточний час ${formatTime(next)}`,
               });
             } else if (zone === 'right') {
               touchSeekAccum = touchSeekAccum >= 0 ? touchSeekAccum + 10 : 10;
               const next = clamp((videoEl.currentTime || 0) + 10, 0, getDuration());
+              const label = `+${touchSeekAccum} с`;
+              renderer.showTapRipple('right', label);
               seekTo(next, {
-                showOsdText: `+${touchSeekAccum} с`,
+                showOsdText: label,
                 osdPosition: 'right',
                 announceText: `Перемотано на +10 секунд, поточний час ${formatTime(next)}`,
               });
@@ -2340,6 +2683,14 @@ export function createPlayerController({ dom, store, renderer }) {
             case 'KeyC':
               event.preventDefault();
               handleCcButton();
+              return;
+            case 'KeyG':
+              event.preventDefault();
+              setSubtitleOffset((store.getState().settings.subtitleOffset || 0) - 0.25, { showOsd: true });
+              return;
+            case 'KeyH':
+              event.preventDefault();
+              setSubtitleOffset((store.getState().settings.subtitleOffset || 0) + 0.25, { showOsd: true });
               return;
             case 'KeyF':
               event.preventDefault();
@@ -2920,7 +3271,84 @@ export function createPlayerController({ dom, store, renderer }) {
     dom.btnSetB.addEventListener('click', handleSetPointB, { signal: globalSignal });
     dom.btnResetAb.addEventListener('click', handleResetAB, { signal: globalSignal });
 
-    // Закладки та автоперехід у боковій панелі
+    // Таймер сну, синхронізація субтитрів і налаштування зображення (v1.2.0)
+    dom.settingsSleepGroup?.addEventListener(
+      'change',
+      (event) => {
+        const target = /** @type {HTMLInputElement} */ (event.target);
+        if (target && target.name === 'sleep-timer') {
+          setSleepTimer(target.value);
+        }
+      },
+      { signal: globalSignal },
+    );
+    dom.btnHudSleepClear?.addEventListener(
+      'click',
+      (event) => {
+        clearSleepTimer({ silent: false });
+        blurOnMouseClick(event);
+      },
+      { signal: globalSignal },
+    );
+
+    dom.btnSubOffsetMinus?.addEventListener(
+      'click',
+      () => setSubtitleOffset((store.getState().settings.subtitleOffset || 0) - 0.25, { showOsd: true }),
+      { signal: globalSignal },
+    );
+    dom.btnSubOffsetReset?.addEventListener(
+      'click',
+      () => setSubtitleOffset(0, { showOsd: true }),
+      { signal: globalSignal },
+    );
+    dom.btnSubOffsetPlus?.addEventListener(
+      'click',
+      () => setSubtitleOffset((store.getState().settings.subtitleOffset || 0) + 0.25, { showOsd: true }),
+      { signal: globalSignal },
+    );
+
+    dom.settingsFitGroup?.addEventListener(
+      'change',
+      (event) => {
+        const target = /** @type {HTMLInputElement} */ (event.target);
+        if (target && target.name === 'video-fit') {
+          store.updateSettings({ videoFit: target.value });
+          renderer.renderVisualSettings(store.getState().settings);
+        }
+      },
+      { signal: globalSignal },
+    );
+
+    dom.rangeBrightness?.addEventListener(
+      'input',
+      () => {
+        store.updateSettings({ brightness: Number(dom.rangeBrightness.value) });
+        renderer.renderVisualSettings(store.getState().settings);
+      },
+      { signal: globalSignal },
+    );
+
+    dom.rangeContrast?.addEventListener(
+      'input',
+      () => {
+        store.updateSettings({ contrast: Number(dom.rangeContrast.value) });
+        renderer.renderVisualSettings(store.getState().settings);
+      },
+      { signal: globalSignal },
+    );
+
+    dom.btnResetVisual?.addEventListener(
+      'click',
+      () => {
+        store.updateSettings({ videoFit: 'contain', brightness: 100, contrast: 100 });
+        renderer.renderVisualSettings(store.getState().settings);
+        renderer.showOsd('Зображення скинуто');
+        renderer.announce('Налаштування зображення скинуто до стандартних');
+      },
+      { signal: globalSignal },
+    );
+
+    // Закладки, експорт та автоперехід у боковій панелі
     dom.btnQuickBookmark.addEventListener(
       'click',
       (event) => {
@@ -2939,6 +3367,8 @@ export function createPlayerController({ dom, store, renderer }) {
       },
       { signal: globalSignal },
     );
+
+    dom.btnExportBookmarks?.addEventListener('click', exportBookmarksTxt, { signal: globalSignal });
 
     dom.chkAutonext.addEventListener(
       'change',
@@ -3092,6 +3522,9 @@ export function createPlayerController({ dom, store, renderer }) {
       () => {
         if (document.hidden) {
           saveCurrentPlaybackProgress(true);
+          releaseWakeLock();
+        } else if (!videoEl.paused && !videoEl.ended) {
+          acquireWakeLock();
         }
       },
       { signal: globalSignal },
@@ -3110,6 +3543,8 @@ export function createPlayerController({ dom, store, renderer }) {
       'pagehide',
       () => {
         saveCurrentPlaybackProgress(true);
+        releaseWakeLock();
+        destroyHls();
         store.cleanupAllObjectUrls();
       },
       { signal: globalSignal },
@@ -3127,6 +3562,9 @@ export function createPlayerController({ dom, store, renderer }) {
     renderer.renderVolume(state.settings);
     renderer.renderSpeed(state.settings.playbackRate);
     renderer.renderLoop(state.settings.loop);
+    renderer.renderSubtitleOffset(state.settings.subtitleOffset);
+    renderer.renderVisualSettings(state.settings);
+    renderer.renderSleepTimer({ mode: 'off', label: '' });
     renderer.renderPiPState({ supported: supportsPiP, active: false });
     renderer.renderTheaterState(false);
     renderer.renderFullscreenState(false);
@@ -3144,6 +3582,9 @@ export function createPlayerController({ dom, store, renderer }) {
 
   function destroy() {
     saveCurrentPlaybackProgress(true);
+    releaseWakeLock();
+    destroyHls();
+    clearSleepTimer({ silent: true });
     controllerAbort.abort();
     tracksAbortController?.abort();
     stopABMonitor();

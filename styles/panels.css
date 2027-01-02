@@ -50,6 +50,12 @@
   font-weight: 600;
 }
 
+.meta-pill--format {
+  background-color: var(--accent-tint);
+  color: var(--accent-primary);
+  font-family: var(--font-mono);
+}
+
 .video-description {
   margin: 10px 0 0;
   font-size: var(--text-sm);
@@ -397,6 +403,42 @@
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.bookmark-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bookmark-form-actions .btn-primary {
+  flex: 1 1 auto;
+}
+
+.bookmark-item-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.item-edit-btn {
+  width: var(--hit-desktop);
+  height: var(--hit-desktop);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.item-edit-btn:hover {
+  background-color: var(--accent-tint);
+  color: var(--accent-primary);
 }
 
 .bookmark-current-time {

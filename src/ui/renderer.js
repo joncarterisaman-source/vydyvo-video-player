@@ -5,6 +5,7 @@
 
 import { formatSpeedUk, formatTime, formatTimeRangeLabel, clamp } from '../utils/time.js';
 import { sanitizeCueText } from '../utils/subtitles.js';
+import { detectMediaFormat } from '../state/store.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -174,6 +175,15 @@ const ICONS = {
     createSvgIcon(
       18,
       [{ tag: 'path', attrs: { d: 'M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z' } }],
+      { fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' },
+    ),
+  edit: () =>
+    createSvgIcon(
+      16,
+      [
+        { tag: 'path', attrs: { d: 'M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7' } },
+        { tag: 'path', attrs: { d: 'M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z' } },
+      ],
       { fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' },
     ),
 };
@@ -366,7 +376,7 @@ export function createRenderer(dom) {
       dom.stageError.hidden = false;
     },
 
-    renderVideoMeta(video, { duration, videoWidth, videoHeight } = {}) {
+    renderVideoMeta(video, { duration, videoWidth, videoHeight, isAudio = false } = {}) {
       if (!video) {
         dom.videoTitle.textContent = 'Відео не обрано';
         dom.hudVideoTitle.textContent = '';
@@ -385,6 +395,14 @@ export function createRenderer(dom) {
       sourceBadge.className = 'meta-pill';
       sourceBadge.textContent = video.sourceLabel;
       statsFrag.appendChild(sourceBadge);
+
+      const formatLabel = detectMediaFormat({ ...video, isAudio: Boolean(video.isAudio || isAudio) });
+      if (formatLabel) {
+        const formatBadge = document.createElement('span');
+        formatBadge.className = 'meta-pill meta-pill--format';
+        formatBadge.textContent = formatLabel;
+        statsFrag.appendChild(formatBadge);
+      }
 
       const durVal = Number.isFinite(duration) && duration > 0 ? duration : video.duration;
       if (Number.isFinite(durVal) && durVal > 0) {
@@ -406,6 +424,114 @@ export function createRenderer(dom) {
       }
 
       dom.videoStats.replaceChildren(statsFrag);
+    },
+
+    renderAudioMode(active, title = '') {
+      if (dom.playerStage) {
+        dom.playerStage.dataset.audio = String(Boolean(active));
+      }
+      if (dom.audioStageCover) {
+        dom.audioStageCover.hidden = !active;
+      }
+      if (dom.audioCoverTitle) {
+        dom.audioCoverTitle.textContent = title || '';
+      }
+    },
+
+    showTapRipple(side, label) {
+      const target = side === 'left' ? dom.tapRippleLeft : dom.tapRippleRight;
+      if (!target) return;
+      const span = target.querySelector('.tap-ripple-label');
+      if (span) span.textContent = label;
+      target.hidden = true;
+      // Перезапуск CSS-анімації
+      void target.offsetWidth;
+      target.hidden = false;
+      window.setTimeout(() => {
+        target.hidden = true;
+      }, 480);
+    },
+
+    renderSleepTimer({ mode, label }) {
+      if (dom.settingsSleepGroup) {
+        dom.settingsSleepGroup.querySelectorAll('input[name="sleep-timer"]').forEach((r) => {
+          r.checked = r.value === mode;
+        });
+      }
+      if (!dom.hudSleepBadge || !dom.hudSleepText) return;
+      if (mode === 'off' || !label) {
+        dom.hudSleepBadge.hidden = true;
+        dom.hudSleepText.textContent = '';
+      } else {
+        dom.hudSleepBadge.hidden = false;
+        dom.hudSleepText.textContent = label;
+      }
+    },
+
+    renderHlsLevels(levels, currentLevel, { onSelect }) {
+      if (!dom.settingsHlsSection || !dom.settingsHlsLevels) return;
+      if (!Array.isArray(levels) || levels.length === 0) {
+        dom.settingsHlsSection.hidden = true;
+        dom.settingsHlsLevels.replaceChildren();
+        return;
+      }
+
+      dom.settingsHlsSection.hidden = false;
+      const frag = document.createDocumentFragment();
+      const buildPill = (value, label, checked) => {
+        const lbl = document.createElement('label');
+        lbl.className = 'radio-pill';
+        const input = document.createElement('input');
+        input.type = 'radio';
+        input.name = 'hls-quality';
+        input.value = String(value);
+        input.checked = checked;
+        input.addEventListener('change', () => {
+          if (input.checked) onSelect(Number(value));
+        });
+        const span = document.createElement('span');
+        span.className = 'radio-pill-label';
+        span.textContent = label;
+        lbl.append(input, span);
+        return lbl;
+      };
+
+      frag.appendChild(buildPill(-1, 'Авто', currentLevel === -1));
+      levels.forEach((lvl, idx) => {
+        const label = lvl.height ? `${lvl.height}p` : `Рівень ${idx + 1}`;
+        frag.appendChild(buildPill(idx, label, currentLevel === idx));
+      });
+      dom.settingsHlsLevels.replaceChildren(frag);
+    },
+
+    renderSubtitleOffset(offsetSeconds) {
+      if (!dom.subOffsetValue) return;
+      const val = Number.isFinite(offsetSeconds) ? offsetSeconds : 0;
+      const formatted = val === 0 ? '0 с' : `${val > 0 ? '+' : '−'}${Math.abs(val).toFixed(2).replace('.', ',').replace(/,?0+$/, '')} с`;
+      dom.subOffsetValue.textContent = formatted;
+    },
+
+    renderVisualSettings({ videoFit, brightness, contrast }) {
+      if (dom.videoEl) {
+        dom.videoEl.dataset.fit = videoFit || 'contain';
+        dom.videoEl.style.filter =
+          brightness === 100 && contrast === 100
+            ? ''
+            : `brightness(${brightness}%) contrast(${contrast}%)`;
+      }
+      dom.settingsFitGroup?.querySelectorAll('input[name="video-fit"]').forEach((r) => {
+        r.checked = r.value === videoFit;
+      });
+      if (dom.rangeBrightness) {
+        syncRangeCssVars(dom.rangeBrightness, brightness);
+        dom.rangeBrightness.setAttribute('aria-valuetext', `${brightness}%`);
+      }
+      if (dom.valBrightness) dom.valBrightness.textContent = `${brightness}%`;
+      if (dom.rangeContrast) {
+        syncRangeCssVars(dom.rangeContrast, contrast);
+        dom.rangeContrast.setAttribute('aria-valuetext', `${contrast}%`);
+      }
+      if (dom.valContrast) dom.valContrast.textContent = `${contrast}%`;
     },
 
     renderActiveChapter(video, activeIndex) {
@@ -924,9 +1050,12 @@ export function createRenderer(dom) {
       dom.chaptersList.replaceChildren(frag);
     },
 
-    renderBookmarks(bookmarks, { highlightId = null, onSeek, onDelete }) {
+    renderBookmarks(bookmarks, { highlightId = null, onSeek, onEdit, onDelete }) {
       const list = bookmarks || [];
       dom.countBookmarks.textContent = String(list.length);
+      if (dom.btnExportBookmarks) {
+        dom.btnExportBookmarks.disabled = list.length === 0;
+      }
 
       if (list.length === 0) {
         dom.bookmarksList.replaceChildren();
@@ -961,6 +1090,23 @@ export function createRenderer(dom) {
 
         jumpBtn.append(timeBadge, noteEl);
 
+        const actionsWrap = document.createElement('div');
+        actionsWrap.className = 'bookmark-item-actions';
+
+        if (typeof onEdit === 'function') {
+          const editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className = 'item-edit-btn';
+          editBtn.setAttribute('aria-label', `Редагувати нотатку на ${formatTime(bm.time)}`);
+          editBtn.title = `Редагувати нотатку на ${formatTime(bm.time)}`;
+          editBtn.appendChild(ICONS.edit());
+          editBtn.addEventListener('click', (event) => {
+            event.stopPropagation();
+            onEdit(bm);
+          });
+          actionsWrap.appendChild(editBtn);
+        }
+
         const delBtn = document.createElement('button');
         delBtn.type = 'button';
         delBtn.className = 'item-delete-btn';
@@ -971,8 +1117,9 @@ export function createRenderer(dom) {
           event.stopPropagation();
           onDelete(bm.id);
         });
+        actionsWrap.appendChild(delBtn);
 
-        li.append(jumpBtn, delBtn);
+        li.append(jumpBtn, actionsWrap);
         frag.appendChild(li);
       }
 

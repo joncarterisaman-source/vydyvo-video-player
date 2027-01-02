@@ -11,7 +11,11 @@ import {
   parseTimecode,
 } from '../src/utils/time.js';
 import {
+  convertAssToVtt,
+  convertSbvToVtt,
   convertSrtToVtt,
+  decodeSubtitleBytes,
+  getOffsetActiveCues,
   normalizeVtt,
   parseSubtitleFileContent,
   sanitizeCueText,
@@ -25,10 +29,15 @@ import {
   MAX_PROGRESS_ENTRIES,
   STORAGE_KEYS,
   createStore,
+  detectMediaFormat,
   getActiveChapterIndex,
   getStableVideoKey,
 } from '../src/state/store.js';
-import { classifyShortcutEvent, resolvePlayableSource } from '../src/player/controller.js';
+import {
+  classifyShortcutEvent,
+  isHlsSource,
+  resolvePlayableSource,
+} from '../src/player/controller.js';
 
 // === time.js ===
 test('time.js: clamp, formatTime та крайові значення (NaN, Infinity, -Infinity)', () => {
@@ -540,4 +549,108 @@ test('store.js: Resume Playback (vydyvo-progress, LRU 50, санітизація
   }
   const savedKeys = Object.keys(store.getState().progressByVideo);
   assert.equal(savedKeys.length, MAX_PROGRESS_ENTRIES);
+});
+
+// === v1.2.0: ASS/SSA, SBV, CP1251/UTF-16 декодер, HLS, subtitleOffset, формати та редагування закладок ===
+test('subtitles.js (v1.2.0): convertAssToVtt, convertSbvToVtt та decodeSubtitleBytes (реальний sample-cp1251.srt)', () => {
+  // 1. Реальний ASS файл media/sample-subtitles.ass
+  const assPath = resolve(process.cwd(), 'media/sample-subtitles.ass');
+  const assText = readFileSync(assPath, 'utf8');
+  const parsedAss = parseSubtitleFileContent(assText, 'sample-subtitles.ass');
+  assert.equal(parsedAss.format, 'ass');
+  assert.ok(parsedAss.vttContent.startsWith('WEBVTT\n\n'));
+  assert.ok(parsedAss.vttContent.includes('00:00:00.500 --> 00:00:05.500'));
+  assert.ok(parsedAss.vttContent.includes('Підтримка формату ASS/SSA у плеєрі «Видиво».\nЧиста українська кирилиця'));
+  assert.ok(!parsedAss.vttContent.includes('{\\an8}'));
+  assert.ok(!parsedAss.vttContent.includes('{\\i1}'));
+
+  // Перевернутий ASS таймкод має ігноруватися, \h -> пробіл
+  const assEdge = convertAssToVtt(
+    '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n' +
+      'Dialogue: 0,0:00:05.00,0:00:02.00,Default,,0,0,0,,Поганий\n' +
+      'Dialogue: 0,0:00:01.00,0:00:03.25,Default,,0,0,0,,Слово\\hодин\\nСлово два',
+  );
+  assert.ok(!assEdge.includes('Поганий'));
+  assert.ok(assEdge.includes('00:00:01.000 --> 00:00:03.250\nСлово один\nСлово два'));
+
+  // 2. YouTube SBV формат (.sbv)
+  const sbvRaw = [
+    '0:00:01.500,0:00:05.000',
+    'Перша репліка YouTube SBV',
+    'Другий рядок',
+    '',
+    '0:00:08.000,0:00:06.000',
+    'Невалідний інтервал',
+    '',
+    '0:00:06.100,0:00:09.250',
+    'Слава Україні!',
+  ].join('\n');
+  const sbvVtt = convertSbvToVtt(sbvRaw);
+  assert.ok(sbvVtt.startsWith('WEBVTT\n\n'));
+  assert.ok(sbvVtt.includes('00:00:01.500 --> 00:00:05.000\nПерша репліка YouTube SBV\nДругий рядок'));
+  assert.ok(!sbvVtt.includes('Невалідний інтервал'));
+  assert.ok(sbvVtt.includes('00:00:06.100 --> 00:00:09.250\nСлава Україні!'));
+
+  // 3. Автодекодування Windows-1251 (реальний media/sample-cp1251.srt)
+  const cp1251Path = resolve(process.cwd(), 'media/sample-cp1251.srt');
+  const cp1251Bytes = readFileSync(cp1251Path);
+  const decodedCp1251 = decodeSubtitleBytes(cp1251Bytes);
+  assert.ok(/[А-Яа-яІіЇїЄєҐґ]{4,}/.test(decodedCp1251), 'Має коректно декодувати українську кирилицю Windows-1251');
+  const cp1251Parsed = parseSubtitleFileContent(decodedCp1251, 'sample-cp1251.srt');
+  assert.equal(cp1251Parsed.format, 'srt');
+  assert.ok(cp1251Parsed.vttContent.startsWith('WEBVTT\n\n'));
+
+  // UTF-16LE BOM декодування
+  const utf16Bytes = new Uint8Array([0xff, 0xfe, 0x41, 0x00, 0x42, 0x00]);
+  assert.equal(decodeSubtitleBytes(utf16Bytes), 'AB');
+});
+
+test('controller.js + subtitles.js + store.js (v1.2.0): isHlsSource, subtitleOffset, detectMediaFormat та редагування закладок', () => {
+  // isHlsSource
+  assert.equal(isHlsSource('media/hls/carpathians.m3u8'), true);
+  assert.equal(isHlsSource('https://cdn.example.com/live/stream.M3U8?token=abc#t=10'), true);
+  assert.equal(isHlsSource('media/carpathians-dawn.mp4'), false);
+  assert.equal(isHlsSource('https://example.com/video.mp4?next=stream.m3u8'), false);
+  assert.equal(isHlsSource(''), false);
+  assert.equal(isHlsSource(null), false);
+
+  // Зсув синхронізації субтитрів (getOffsetActiveCues)
+  const cues = [
+    { startTime: 2.0, endTime: 4.0, text: 'Репліка 1' },
+    { startTime: 5.0, endTime: 7.0, text: 'Репліка 2' },
+  ];
+  // Без зсуву о 3.0 с активна Репліка 1
+  assert.deepEqual(getOffsetActiveCues(cues, 3.0, 0).map((c) => c.text), ['Репліка 1']);
+  // Із затримкою +1.5 с о 3.0 с Репліка 1 ще не почалась (почнеться о 3.5 с)
+  assert.deepEqual(getOffsetActiveCues(cues, 3.0, 1.5), []);
+  assert.deepEqual(getOffsetActiveCues(cues, 4.5, 1.5).map((c) => c.text), ['Репліка 1']);
+  // З випередженням -1.0 с о 1.5 с Репліка 1 уже активна (1.0..3.0 с)
+  assert.deepEqual(getOffsetActiveCues(cues, 1.5, -1.0).map((c) => c.text), ['Репліка 1']);
+
+  // detectMediaFormat
+  assert.equal(detectMediaFormat({ src: 'media/hls/carpathians.m3u8' }), 'HLS');
+  assert.equal(detectMediaFormat({ src: 'media/carpathians-dawn.mp4' }), 'MP4');
+  assert.equal(detectMediaFormat({ src: 'media/carpathians-dawn.webm' }), 'WebM');
+  assert.equal(detectMediaFormat({ fileName: 'movie.mkv', src: 'blob:http://localhost/1' }), 'MKV');
+  assert.equal(detectMediaFormat({ fileName: 'sample-ambient.mp3', src: 'blob:http://localhost/2' }), 'Аудіо');
+
+  // Збереження subtitleOffset, візуальних налаштувань і редагування нотатки закладки у store
+  const memMap = new Map();
+  const storage = createStorage({
+    getItem: (k) => (memMap.has(k) ? memMap.get(k) : null),
+    setItem: (k, v) => memMap.set(k, v),
+    removeItem: (k) => memMap.delete(k),
+  });
+  const store = createStore({ storage });
+
+  store.updateSettings({ subtitleOffset: 6.5, brightness: 115, contrast: 90, videoFit: 'cover' });
+  assert.equal(store.getState().settings.subtitleOffset, 5);
+  assert.equal(store.getState().settings.brightness, 115);
+  assert.equal(store.getState().settings.contrast, 90);
+  assert.equal(store.getState().settings.videoFit, 'cover');
+
+  const addedBm = store.addBookmark('builtin-carpathians', 10, 'Стара нотатка');
+  const updatedBm = store.updateBookmarkNote('builtin-carpathians', addedBm.bookmark.id, 'Оновлена нотатка');
+  assert.equal(updatedBm.note, 'Оновлена нотатка');
+  assert.equal(store.getBookmarks('builtin-carpathians')[0].note, 'Оновлена нотатка');
 });

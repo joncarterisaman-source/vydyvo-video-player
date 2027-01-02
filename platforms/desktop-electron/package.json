@@ -1,6 +1,6 @@
 {
   "name": "vydyvo-desktop",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Видиво — український десктопний відеоплеєр (Linux та Windows)",
   "main": "main.js",
   "author": "Видиво",
@@ -51,7 +51,15 @@
         "video/webm",
         "video/ogg",
         "video/x-matroska",
-        "video/quicktime"
+        "video/quicktime",
+        "video/mp2t",
+        "application/vnd.apple.mpegurl",
+        "audio/mpeg",
+        "audio/flac",
+        "audio/wav",
+        "audio/mp4",
+        "audio/ogg",
+        "audio/opus"
       ],
       "desktop": {
         "Name": "Видиво",
@@ -74,9 +82,14 @@
       "icon": "../../icons/vydyvo.ico",
       "fileAssociations": [
         {
-          "ext": ["mp4", "webm", "ogg", "ogv", "mkv", "mov", "m4v"],
-          "name": "Відеофайл",
+          "ext": ["mp4", "webm", "ogg", "ogv", "mkv", "mov", "m4v", "m3u8", "ts"],
+          "name": "Відеофайл або потік HLS",
           "description": "Відкрити у відеоплеєрі «Видиво»"
+        },
+        {
+          "ext": ["mp3", "flac", "wav", "m4a", "opus"],
+          "name": "Аудіофайл",
+          "description": "Відтворити в аудіорежимі «Видиво»"
         }
       ]
     },

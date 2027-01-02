@@ -9,7 +9,28 @@ const { fileURLToPath } = require('node:url');
 
 const HOST = '127.0.0.1';
 const PREFERRED_PORT = 41732;
-const VIDEO_EXT_RE = /\.(mp4|webm|ogg|ogv|mov|mkv|m4v)$/i;
+const SUPPORTED_EXTS = new Set([
+  '.mp4',
+  '.webm',
+  '.ogg',
+  '.ogv',
+  '.mov',
+  '.mkv',
+  '.m4v',
+  '.m3u8',
+  '.ts',
+  '.ass',
+  '.ssa',
+  '.sbv',
+  '.vtt',
+  '.srt',
+  '.mp3',
+  '.flac',
+  '.wav',
+  '.m4a',
+  '.opus',
+]);
+const MEDIA_EXT_RE = /\.(mp4|webm|ogg|ogv|mov|mkv|m4v|m3u8|ts|mp3|flac|wav|m4a|opus)$/i;
 
 // Нативний Wayland і коректне дробове масштабування на Linux
 if (process.platform === 'linux') {
@@ -33,8 +54,18 @@ const MIME_TYPES = {
   '.webm': 'video/webm',
   '.ogg': 'video/ogg',
   '.ogv': 'video/ogg',
+  '.m3u8': 'application/vnd.apple.mpegurl',
+  '.ts': 'video/mp2t',
   '.vtt': 'text/vtt; charset=utf-8',
   '.srt': 'text/plain; charset=utf-8',
+  '.ass': 'text/plain; charset=utf-8',
+  '.ssa': 'text/plain; charset=utf-8',
+  '.sbv': 'text/plain; charset=utf-8',
+  '.mp3': 'audio/mpeg',
+  '.flac': 'audio/flac',
+  '.wav': 'audio/wav',
+  '.m4a': 'audio/mp4',
+  '.opus': 'audio/opus',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.png': 'image/png',
@@ -274,7 +305,8 @@ function normalizeFileArg(rawArg, workingDirectory) {
     : process.cwd();
   const resolved = path.resolve(baseDir, candidate);
 
-  if (!VIDEO_EXT_RE.test(resolved) || !fs.existsSync(resolved)) {
+  const ext = path.extname(resolved).toLowerCase();
+  if (!SUPPORTED_EXTS.has(ext) || !MEDIA_EXT_RE.test(resolved) || !fs.existsSync(resolved)) {
     return null;
   }
 
@@ -328,7 +360,7 @@ function registerAndOpenLocalVideo(filePath) {
   externalFiles.set(token, filePath);
 
   const fileName = path.basename(filePath);
-  const title = fileName.replace(VIDEO_EXT_RE, '').replace(/[_-]+/g, ' ').trim() || fileName;
+  const title = fileName.replace(MEDIA_EXT_RE, '').replace(/[_-]+/g, ' ').trim() || fileName;
   const streamUrl = `${serverBaseUrl}/__external/${token}/${encodeURIComponent(fileName)}`;
 
   dispatchExternalVideoToRenderer(streamUrl, title);
@@ -337,13 +369,21 @@ function registerAndOpenLocalVideo(filePath) {
 async function showOpenVideoDialog() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: 'Відкрити відео у «Видиво»',
+    title: 'Відкрити відео або аудіо у «Видиво»',
     buttonLabel: 'Відкрити',
     properties: ['openFile', 'multiSelections'],
     filters: [
       {
-        name: 'Відеофайли',
-        extensions: ['mp4', 'webm', 'ogg', 'ogv', 'mkv', 'mov', 'm4v'],
+        name: 'Відео, HLS та аудіо',
+        extensions: ['mp4', 'webm', 'ogg', 'ogv', 'mkv', 'mov', 'm4v', 'm3u8', 'ts', 'mp3', 'flac', 'wav', 'm4a', 'opus'],
+      },
+      {
+        name: 'Відеофайли та HLS',
+        extensions: ['mp4', 'webm', 'ogg', 'ogv', 'mkv', 'mov', 'm4v', 'm3u8', 'ts'],
+      },
+      {
+        name: 'Аудіофайли',
+        extensions: ['mp3', 'flac', 'wav', 'm4a', 'opus', 'ogg'],
       },
       { name: 'Усі файли', extensions: ['*'] },
     ],

@@ -270,6 +270,9 @@ class MainActivity : AppCompatActivity() {
         val wantsSubtitles = tokens.any { token ->
             token.contains("vtt") ||
                 token.contains("srt") ||
+                token.contains("ass") ||
+                token.contains("ssa") ||
+                token.contains("sbv") ||
                 token.contains("subrip") ||
                 token.startsWith("text/")
         }

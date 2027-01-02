@@ -4,12 +4,13 @@
  * (.mp4, .webm, .m4v тощо) ніколи не перехоплюються, щоб зберегти коректне перемотування.
  */
 
-const CACHE_NAME = 'vydyvo-shell-v2';
+const CACHE_NAME = 'vydyvo-shell-v3';
 
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './manifest.webmanifest',
+  './vendor/hls.min.js',
   './styles/tokens.css',
   './styles/base.css',
   './styles/player.css',
@@ -67,8 +68,11 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // КРИТИЧНО для Safari / iPhone 11: не перехоплювати Range-запити та відеопотоки
-  if (request.headers.has('range') || /\.(mp4|webm|ogg|mov|mkv|m4v)$/i.test(url.pathname)) {
+  // КРИТИЧНО для Safari / iPhone 11: не перехоплювати Range-запити, відео-, аудіо- та HLS-потоки
+  if (
+    request.headers.has('range') ||
+    /\.(mp4|webm|ogg|ogv|mov|mkv|m4v|avi|m3u8|ts|mp3|flac|wav|m4a|opus)$/i.test(url.pathname)
+  ) {
     return;
   }
 

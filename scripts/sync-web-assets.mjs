@@ -16,7 +16,7 @@ const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 
 const CORE_FILES = ['index.html', 'manifest.webmanifest', 'sw.js'];
-const CORE_DIRS = ['styles', 'src', 'icons', 'media'];
+const CORE_DIRS = ['styles', 'src', 'icons', 'media', 'vendor'];
 
 function parseArgs(argv) {
   const args = argv.slice(2);

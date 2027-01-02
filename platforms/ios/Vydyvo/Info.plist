@@ -30,7 +30,7 @@
 	<array>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>Відеофайл</string>
+			<string>Відео та HLS-потоки</string>
 			<key>LSHandlerRank</key>
 			<string>Alternate</string>
 			<key>LSItemContentTypes</key>
@@ -38,11 +38,29 @@
 				<string>public.mpeg-4</string>
 				<string>com.apple.quicktime-movie</string>
 				<string>public.movie</string>
+				<string>public.mpeg-2-transport-stream</string>
+				<string>com.apple.m3u-playlist</string>
+				<string>ua.vydyvo.m3u8</string>
 			</array>
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>Субтитри (SRT / WebVTT)</string>
+			<string>Аудіофайл</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.audio</string>
+				<string>public.mp3</string>
+				<string>org.xiph.flac</string>
+				<string>com.microsoft.waveform-audio</string>
+				<string>public.mpeg-4-audio</string>
+				<string>org.xiph.opus</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Субтитри (VTT / SRT / ASS / SSA / SBV)</string>
 			<key>LSHandlerRank</key>
 			<string>Alternate</string>
 			<key>LSItemContentTypes</key>
@@ -50,12 +68,37 @@
 				<string>public.vtt</string>
 				<string>org.w3c.webvtt</string>
 				<string>ua.vydyvo.srt</string>
+				<string>ua.vydyvo.ass</string>
+				<string>ua.vydyvo.ssa</string>
+				<string>ua.vydyvo.sbv</string>
 				<string>public.plain-text</string>
 			</array>
 		</dict>
 	</array>
 	<key>UTImportedTypeDeclarations</key>
 	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.plain-text</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>HLS Playlist (M3U8)</string>
+			<key>UTTypeIdentifier</key>
+			<string>ua.vydyvo.m3u8</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>m3u8</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>application/vnd.apple.mpegurl</string>
+					<string>application/x-mpegURL</string>
+				</array>
+			</dict>
+		</dict>
 		<dict>
 			<key>UTTypeConformsTo</key>
 			<array>
@@ -74,6 +117,71 @@
 				<key>public.mime-type</key>
 				<array>
 					<string>application/x-subrip</string>
+					<string>text/plain</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.plain-text</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Advanced SubStation Alpha Subtitles (ASS)</string>
+			<key>UTTypeIdentifier</key>
+			<string>ua.vydyvo.ass</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>ass</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>text/x-ssa</string>
+					<string>text/plain</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.plain-text</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>SubStation Alpha Subtitles (SSA)</string>
+			<key>UTTypeIdentifier</key>
+			<string>ua.vydyvo.ssa</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>ssa</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>text/x-ssa</string>
+					<string>text/plain</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.plain-text</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>YouTube SubViewer Subtitles (SBV)</string>
+			<key>UTTypeIdentifier</key>
+			<string>ua.vydyvo.sbv</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>sbv</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
 					<string>text/plain</string>
 				</array>
 			</dict>

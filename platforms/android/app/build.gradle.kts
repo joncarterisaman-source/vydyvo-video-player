@@ -11,8 +11,8 @@ android {
         applicationId = "ua.vydyvo.player"
         minSdk = 24
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
     }
 
     buildTypes {
@@ -29,10 +29,15 @@ android {
         }
     }
 
-    // Keep media and subtitle assets uncompressed so AssetManager.openFd()
+    // Keep media, HLS, audio, and subtitle assets uncompressed so AssetManager.openFd()
     // can serve HTTP 206 byte ranges with O(1) random access.
     androidResources {
-        noCompress += listOf("mp4", "m4v", "ogg", "jpg", "jpeg", "png", "vtt", "srt")
+        noCompress += listOf(
+            "mp4", "m4v", "ogg", "jpg", "jpeg", "png",
+            "vtt", "srt", "ass", "ssa", "sbv",
+            "ts", "m3u8",
+            "mp3", "m4a", "flac", "wav", "opus"
+        )
     }
 
     compileOptions {
@@ -49,7 +54,7 @@ val webRootDir = rootProject.projectDir.parentFile.parentFile
 val wwwAssetsDir = layout.projectDirectory.dir("src/main/assets/www")
 
 val syncWebAssets by tasks.registering(Sync::class) {
-    description = "Syncs the Vydyvo web core and H.264/poster/subtitle media into app/src/main/assets/www"
+    description = "Syncs the Vydyvo web core, vendor libs, and media (HLS/MP4/audio/subtitles, excluding .webm) into app/src/main/assets/www"
     group = "build"
 
     into(wwwAssetsDir)
@@ -63,13 +68,15 @@ val syncWebAssets by tasks.registering(Sync::class) {
     from(webRootDir.resolve("src")) {
         into("src")
     }
+    from(webRootDir.resolve("vendor")) {
+        into("vendor")
+    }
     from(webRootDir.resolve("icons")) {
         into("icons")
     }
     from(webRootDir.resolve("media")) {
         into("media")
-        include("*.mp4", "*.jpg", "*.vtt", "*.srt")
-        exclude("*.webm")
+        exclude("**/*.webm")
     }
 }
 

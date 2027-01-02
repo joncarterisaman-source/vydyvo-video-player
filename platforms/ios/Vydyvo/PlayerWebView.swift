@@ -2,12 +2,29 @@ import SwiftUI
 import UIKit
 import WebKit
 
+/// Слабкий проксі-обробник `WKScriptMessageHandler`, що усуває retain cycle між
+/// `WKUserContentController` та `PlayerWebView.Coordinator`.
+private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    private weak var delegate: WKScriptMessageHandler?
+
+    init(_ delegate: WKScriptMessageHandler) {
+        self.delegate = delegate
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        delegate?.userContentController(userContentController, didReceive: message)
+    }
+}
+
 /// Обгортка `WKWebView` для «Видиво» на iPhone 11 та iPad:
 /// - Апаратне вбудоване відтворення, Picture-in-Picture, AirPlay та HTML Element Fullscreen (iPadOS 15.4+);
 /// - `WKUserScript` на `.atDocumentStart` встановлює `window.__VYDYVO_NATIVE__ = 'ios'`;
-/// - Надійне відкриття зовнішніх відео через `window.__vydyvoOpenExternal(url, title)` із чергою `window.__vydyvoPendingExternal`;
+/// - `WKScriptMessageHandler` `"vydyvoIdleTimer"` керує `UIApplication.shared.isIdleTimerDisabled` (екран не згасає під час фільму);
+/// - Надійне відкриття зовнішніх медіа через `window.__vydyvoOpenExternal(url, title)` із чергою `window.__vydyvoPendingExternal`;
 /// - `contentInsetAdjustmentBehavior = .never`, щоб CSS `env(safe-area-inset-*)` точно керував вирізом iPhone 11.
 struct PlayerWebView: UIViewRepresentable {
+    static let idleTimerHandlerName = "vydyvoIdleTimer"
+
     let url: URL
     @Binding var externalVideo: ExternalVideoRequest?
 
@@ -26,6 +43,7 @@ struct PlayerWebView: UIViewRepresentable {
             forMainFrameOnly: true
         )
         contentController.addUserScript(nativeMarkerScript)
+        contentController.add(WeakScriptMessageHandler(context.coordinator), name: Self.idleTimerHandlerName)
 
         let config = WKWebViewConfiguration()
         config.userContentController = contentController
@@ -61,7 +79,15 @@ struct PlayerWebView: UIViewRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        uiView.configuration.userContentController.removeScriptMessageHandler(forName: Self.idleTimerHandlerName)
+        uiView.navigationDelegate = nil
+        DispatchQueue.main.async {
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         weak var webView: WKWebView?
         let originHost: String
         let originPort: Int?
@@ -72,6 +98,39 @@ struct PlayerWebView: UIViewRepresentable {
         init(originHost: String, originPort: Int?) {
             self.originHost = originHost
             self.originPort = originPort
+        }
+
+        deinit {
+            DispatchQueue.main.async {
+                UIApplication.shared.isIdleTimerDisabled = false
+            }
+        }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.name == PlayerWebView.idleTimerHandlerName else { return }
+
+            let isPlaying: Bool
+            if let boolVal = message.body as? Bool {
+                isPlaying = boolVal
+            } else if let numVal = message.body as? NSNumber {
+                isPlaying = numVal.boolValue
+            } else if let dict = message.body as? [String: Any] {
+                if let val = dict["isPlaying"] as? Bool {
+                    isPlaying = val
+                } else if let val = dict["playing"] as? Bool {
+                    isPlaying = val
+                } else if let val = dict["disabled"] as? Bool {
+                    isPlaying = val
+                } else {
+                    isPlaying = false
+                }
+            } else {
+                isPlaying = false
+            }
+
+            DispatchQueue.main.async {
+                UIApplication.shared.isIdleTimerDisabled = isPlaying
+            }
         }
 
         func enqueueExternalVideo(_ request: ExternalVideoRequest) {

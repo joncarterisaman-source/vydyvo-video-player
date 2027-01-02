@@ -121,9 +121,39 @@ export const DEFAULT_SETTINGS = {
   autonext: true,
   subtitleSize: 'medium',
   subtitleBg: '85',
+  subtitleOffset: 0,
   subtitlesEnabled: true,
+  videoFit: 'contain',
+  brightness: 100,
+  contrast: 100,
   theme: 'system',
 };
+
+const AUDIO_EXT_RE = /\.(mp3|wav|flac|m4a|opus)$/i;
+
+/**
+ * Визначає читабельний бейдж формату медіафайлу/потоку (HLS, MP4, WebM, MKV, Аудіо тощо).
+ * @param {{ src?: string, fileName?: string, isAudio?: boolean, mimeType?: string } | null} media
+ * @returns {string}
+ */
+export function detectMediaFormat(media) {
+  if (!media) return '';
+  if (media.isAudio) return 'Аудіо';
+  const candidates = [media.fileName, media.src]
+    .filter(Boolean)
+    .map((v) => String(v).split(/[?#]/)[0].toLowerCase());
+  const has = (fn) => candidates.some(fn);
+  if (has((c) => c.endsWith('.m3u8'))) return 'HLS';
+  if (has((c) => AUDIO_EXT_RE.test(c)) || String(media.mimeType || '').startsWith('audio/')) return 'Аудіо';
+  if (has((c) => c.endsWith('.mp4') || c.endsWith('.m4v'))) return 'MP4';
+  if (has((c) => c.endsWith('.webm'))) return 'WebM';
+  if (has((c) => c.endsWith('.mkv'))) return 'MKV';
+  if (has((c) => c.endsWith('.mov'))) return 'MOV';
+  if (has((c) => c.endsWith('.ogv') || c.endsWith('.ogg'))) return 'OGG';
+  if (has((c) => c.endsWith('.avi'))) return 'AVI';
+  if (has((c) => c.endsWith('.ts') || c.endsWith('.m2ts'))) return 'TS';
+  return '';
+}
 
 function cloneBuiltinVideos() {
   return BUILTIN_VIDEOS.map((item) => ({
@@ -302,6 +332,21 @@ export function createStore(options = {}) {
   const parsedRate = Number(savedSettings.playbackRate);
   const safeRate = PLAYBACK_RATES.includes(parsedRate) ? parsedRate : DEFAULT_SETTINGS.playbackRate;
 
+  const parsedOffset = Number(savedSettings.subtitleOffset);
+  const safeSubtitleOffset = Number.isFinite(parsedOffset)
+    ? Math.round(clamp(parsedOffset, -5, 5) * 4) / 4
+    : DEFAULT_SETTINGS.subtitleOffset;
+
+  const parsedBrightness = Number(savedSettings.brightness);
+  const safeBrightness = Number.isFinite(parsedBrightness)
+    ? Math.round(clamp(parsedBrightness, 80, 130))
+    : DEFAULT_SETTINGS.brightness;
+
+  const parsedContrast = Number(savedSettings.contrast);
+  const safeContrast = Number.isFinite(parsedContrast)
+    ? Math.round(clamp(parsedContrast, 80, 130))
+    : DEFAULT_SETTINGS.contrast;
+
   const settings = {
     volume: safeVolume,
     muted: typeof savedSettings.muted === 'boolean' ? savedSettings.muted : DEFAULT_SETTINGS.muted,
@@ -317,10 +362,16 @@ export function createStore(options = {}) {
     subtitleBg: ['0', '50', '85'].includes(String(savedSettings.subtitleBg))
       ? String(savedSettings.subtitleBg)
       : DEFAULT_SETTINGS.subtitleBg,
+    subtitleOffset: safeSubtitleOffset,
     subtitlesEnabled:
       typeof savedSettings.subtitlesEnabled === 'boolean'
         ? savedSettings.subtitlesEnabled
         : DEFAULT_SETTINGS.subtitlesEnabled,
+    videoFit: ['contain', 'cover', '16:9', '4:3'].includes(savedSettings.videoFit)
+      ? savedSettings.videoFit
+      : DEFAULT_SETTINGS.videoFit,
+    brightness: safeBrightness,
+    contrast: safeContrast,
     theme: validTheme,
   };
 
@@ -473,19 +524,28 @@ export function createStore(options = {}) {
           ? `local:${fileName}:${Math.floor(fileSize)}`
           : id;
 
+        const isAudio =
+          Boolean(entry.isAudio) ||
+          AUDIO_EXT_RE.test(fileName || String(entry.src || '').split(/[?#]/)[0]) ||
+          String(entry.mimeType || '').startsWith('audio/');
+
         return {
           id,
           storageKey,
           hasStableStorageKey: hasStableFileId,
           fileName: fileName || undefined,
           fileSize: hasStableFileId ? Math.floor(fileSize) : undefined,
-          title: String(entry.title || 'Локальне відео').trim() || 'Локальне відео',
-          description: 'Локальний відеофайл, відкритий із вашого пристрою.',
+          mimeType: entry.mimeType || undefined,
+          isAudio,
+          title: String(entry.title || (isAudio ? 'Локальне аудіо' : 'Локальне відео')).trim() || 'Локальне відео',
+          description: isAudio
+            ? 'Локальний аудіофайл, відкритий із вашого пристрою.'
+            : 'Локальний відеофайл, відкритий із вашого пристрою.',
           src: entry.src,
           poster: '',
           duration: Number.isFinite(entry.duration) ? entry.duration : null,
           sourceType: 'local',
-          sourceLabel: 'Локальний файл',
+          sourceLabel: isAudio ? 'Аудіофайл' : 'Локальний файл',
           removable: true,
           isObjectUrl: entry.isObjectUrl !== false,
           chapters: [],
@@ -779,6 +839,18 @@ export function createStore(options = {}) {
       return removed;
     },
 
+    updateBookmarkNote(videoKey, bookmarkId, newNote) {
+      if (!Object.hasOwn(state.bookmarksByVideo, videoKey)) return null;
+      const list = state.bookmarksByVideo[videoKey];
+      if (!Array.isArray(list)) return null;
+      const target = list.find((item) => item.id === bookmarkId);
+      if (!target) return null;
+      target.note = String(newNote || '').trim().slice(0, 120);
+      persistBookmarks();
+      notify('bookmarks-updated');
+      return target;
+    },
+
     restoreBookmark(videoKey, bookmark) {
       if (!bookmark || typeof bookmark.id !== 'string') return false;
       if (!Object.hasOwn(state.bookmarksByVideo, videoKey) || !Array.isArray(state.bookmarksByVideo[videoKey])) {
@@ -879,8 +951,29 @@ export function createStore(options = {}) {
       if (partial.subtitleBg !== undefined && ['0', '50', '85'].includes(String(partial.subtitleBg))) {
         state.settings.subtitleBg = String(partial.subtitleBg);
       }
+      if (partial.subtitleOffset !== undefined) {
+        const parsed = Number(partial.subtitleOffset);
+        if (Number.isFinite(parsed)) {
+          state.settings.subtitleOffset = Math.round(clamp(parsed, -5, 5) * 4) / 4;
+        }
+      }
       if (partial.subtitlesEnabled !== undefined) {
         state.settings.subtitlesEnabled = Boolean(partial.subtitlesEnabled);
+      }
+      if (partial.videoFit !== undefined && ['contain', 'cover', '16:9', '4:3'].includes(partial.videoFit)) {
+        state.settings.videoFit = partial.videoFit;
+      }
+      if (partial.brightness !== undefined) {
+        const parsed = Number(partial.brightness);
+        if (Number.isFinite(parsed)) {
+          state.settings.brightness = Math.round(clamp(parsed, 80, 130));
+        }
+      }
+      if (partial.contrast !== undefined) {
+        const parsed = Number(partial.contrast);
+        if (Number.isFinite(parsed)) {
+          state.settings.contrast = Math.round(clamp(parsed, 80, 130));
+        }
       }
       persistSettings();
       notify('settings-updated');
