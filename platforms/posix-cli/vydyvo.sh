@@ -1,16 +1,16 @@
 #!/bin/sh
-# Видиво v1.5.0 — Універсальний POSIX CLI / Термінальний медіаплеєр
+# Видиво v1.6.0 — Універсальний POSIX CLI / Термінальний медіаплеєр
 # 100% переносимий /bin/sh (без bash-isms) для Termux (Android), Cygwin, MSYS2,
 # WSL, Haiku, Solaris, AIX, BusyBox/Alpine, Linux, macOS та *BSD.
 
 set -eu
 
-VYDYVO_VERSION="1.5.0"
+VYDYVO_VERSION="1.6.0"
 DEFAULT_RETRO_URL="${VYDYVO_RETRO_URL:-http://127.0.0.1:41731/retro/}"
 
 print_help() {
   cat <<'EOF'
-Видиво v1.5.0 — Універсальний POSIX CLI та термінальний відеоплеєр
+Видиво v1.6.0 — Універсальний POSIX CLI та термінальний відеоплеєр
 
 Використання:
   vydyvo.sh <файл_або_URL>      Відтворити відео/аудіо через mpv, vlc або ffplay

@@ -1,9 +1,10 @@
 /**
- * Робота із субтитрами та текстами пісень (v1.4.0):
+ * Робота із субтитрами та текстами пісень (v1.6.0):
  * - автодекодування 7 кодувань: UTF-8 / UTF-16LE / UTF-16BE / Windows-1251 / KOI8-U / ISO-8859-5 / IBM866;
- * - парсери 14 форматів: WebVTT (.vtt), SubRip (.srt), ASS/SSA (.ass, .ssa), YouTube SBV (.sbv),
+ * - парсери 18 форматів: WebVTT (.vtt), SubRip (.srt), ASS/SSA (.ass, .ssa), YouTube SBV (.sbv),
  *   TTML/DFXP (.ttml, .dfxp, .xml), LRC (.lrc), MicroDVD (.sub), SubViewer 2.0 (.sub),
- *   SAMI (.smi, .sami), MPL2 (.txt), Spruce STL (.stl), RealText (.rt), JACOsub (.jss), Scenarist SCC (.scc);
+ *   SAMI (.smi, .sami), MPL2 (.txt), Spruce STL (.stl), RealText (.rt), JACOsub (.jss),
+ *   Scenarist SCC (.scc), USF (.usf), PJS (.pjs), AQTitle (.aqt), VPlayer (.vplayer, .cap);
  * - зсув синхронізації субтитрів (subtitleOffset) та XSS-безпечна санітизація реплік.
  */
 
@@ -1299,16 +1300,291 @@ export function convertSccToVtt(sccText) {
 }
 
 /**
- * Розбирає вміст файлу субтитрів або текстів пісень (14 форматів:
+ * Конвертує субтитри формату Universal Subtitle Format (.usf — XML `<subtitle start="..." stop="...">`) у WebVTT.
+ * @param {string} usfText
+ * @returns {string}
+ */
+export function convertUsfToVtt(usfText) {
+  if (typeof usfText !== 'string') {
+    throw new Error('Порожній або некоректний вміст USF (.usf)');
+  }
+
+  const cleaned = stripBom(usfText)
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/\r\n?/g, '\n')
+    .trim();
+
+  if (!cleaned) {
+    throw new Error('Файл USF (.usf) порожній');
+  }
+
+  const getAttr = (attrs, name) => {
+    const m = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i').exec(attrs);
+    return m ? (m[1] ?? m[2] ?? '') : '';
+  };
+
+  const subRegex = /<subtitle\b([^>]*)>([\s\S]*?)<\/subtitle>/gi;
+  const cues = [];
+  let match;
+
+  while ((match = subRegex.exec(cleaned)) !== null) {
+    const attrs = match[1];
+    const body = match[2];
+
+    const start = parseTtmlTimestamp(getAttr(attrs, 'start'));
+    if (!start) continue;
+
+    let end = parseTtmlTimestamp(getAttr(attrs, 'stop'));
+    if (!end) {
+      const dur = parseTtmlTimestamp(getAttr(attrs, 'duration'));
+      if (dur && dur.ms > 0) {
+        end = { formatted: formatMsToVtt(start.ms + dur.ms), ms: start.ms + dur.ms };
+      }
+    }
+    if (!end || end.ms <= start.ms) continue;
+
+    const textMatches = Array.from(body.matchAll(/<text\b[^>]*>([\s\S]*?)<\/text>/gi));
+    const rawBody = textMatches.length > 0 ? textMatches.map((m) => m[1]).join('\n') : body;
+
+    const text = rawBody
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/?[a-z0-9!:_-][^>]*>/gi, '')
+      .replace(
+        /&(?:amp|lt|gt|quot|#39|apos|nbsp);/gi,
+        (entity) => BASIC_ENTITIES[entity.toLowerCase()] ?? entity,
+      )
+      .replace(/-->/g, '--&gt;')
+      .split('\n')
+      .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+      .filter((line) => line.length > 0)
+      .join('\n');
+
+    if (!text) continue;
+    cues.push(`${start.formatted} --> ${end.formatted}\n${text}`);
+  }
+
+  if (cues.length === 0) {
+    throw new Error('У файлі USF (.usf) не знайдено коректних реплік');
+  }
+
+  return `WEBVTT\n\n${cues.join('\n\n')}\n`;
+}
+
+/**
+ * Конвертує субтитри формату Phoenix Japanimation Society (.pjs — `start,end,"text"`) у WebVTT.
+ * За специфікацією PJS таймкоди вказані в десятих частках секунди (fps = 10).
+ * @param {string} pjsText
+ * @param {number} [fps=10]
+ * @returns {string}
+ */
+export function convertPjsToVtt(pjsText, fps = 10) {
+  if (typeof pjsText !== 'string') {
+    throw new Error('Порожній або некоректний вміст PJS (.pjs)');
+  }
+
+  const cleaned = stripBom(pjsText).replace(/\r\n?/g, '\n').trim();
+  if (!cleaned) {
+    throw new Error('Файл PJS (.pjs) порожній');
+  }
+
+  const effectiveFps = Number.isFinite(Number(fps)) && Number(fps) > 0 ? Number(fps) : 10;
+  const cues = [];
+
+  for (const rawLine of cleaned.split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    const match = /^(\d+)\s*,\s*(\d+)\s*,\s*"([\s\S]*)"$/.exec(line);
+    if (!match) continue;
+
+    const startUnits = Number(match[1]);
+    const endUnits = Number(match[2]);
+    if (!Number.isFinite(startUnits) || !Number.isFinite(endUnits) || endUnits <= startUnits) continue;
+
+    const startMs = Math.round((startUnits / effectiveFps) * 1000);
+    const endMs = Math.round((endUnits / effectiveFps) * 1000);
+    if (endMs <= startMs) continue;
+
+    const text = match[3]
+      .split('|')
+      .map((part) => part.trim().replace(/-->/g, '--&gt;'))
+      .filter((part) => part.length > 0)
+      .join('\n');
+
+    if (!text) continue;
+    cues.push(`${formatMsToVtt(startMs)} --> ${formatMsToVtt(endMs)}\n${text}`);
+  }
+
+  if (cues.length === 0) {
+    throw new Error('У файлі PJS (.pjs) не знайдено коректних реплік');
+  }
+
+  return `WEBVTT\n\n${cues.join('\n\n')}\n`;
+}
+
+/**
+ * Конвертує субтитри формату AQTitle (.aqt — `-->> frame` + рядки тексту) у WebVTT.
+ * @param {string} aqtText
+ * @param {number} [fps=25]
+ * @returns {string}
+ */
+export function convertAqtToVtt(aqtText, fps = 25) {
+  if (typeof aqtText !== 'string') {
+    throw new Error('Порожній або некоректний вміст AQTitle (.aqt)');
+  }
+
+  const cleaned = stripBom(aqtText).replace(/\r\n?/g, '\n').trim();
+  if (!cleaned) {
+    throw new Error('Файл AQTitle (.aqt) порожній');
+  }
+
+  const effectiveFps = Number.isFinite(Number(fps)) && Number(fps) > 0 ? Number(fps) : 25;
+  const lines = cleaned.split('\n');
+  const events = [];
+
+  let current = null;
+  const flush = () => {
+    if (!current) return;
+    const text = current.lines
+      .map((l) => l.trim().replace(/-->/g, '--&gt;'))
+      .filter((l) => l.length > 0)
+      .join('\n');
+    events.push({ startMs: current.startMs, text });
+    current = null;
+  };
+
+  for (const rawLine of lines) {
+    const marker = /^-->>\s*(\d+)/.exec(rawLine.trim());
+    if (marker) {
+      flush();
+      const frame = Number(marker[1]);
+      if (Number.isFinite(frame) && frame >= 0) {
+        current = { startMs: Math.round((frame / effectiveFps) * 1000), lines: [] };
+      }
+      continue;
+    }
+    if (current) {
+      current.lines.push(rawLine);
+    }
+  }
+  flush();
+
+  events.sort((a, b) => a.startMs - b.startMs);
+
+  const cues = [];
+  for (let i = 0; i < events.length; i += 1) {
+    const ev = events[i];
+    if (!ev.text) continue;
+
+    let endMs = ev.startMs + 4000;
+    for (let j = i + 1; j < events.length; j += 1) {
+      if (events[j].startMs > ev.startMs) {
+        endMs = events[j].startMs;
+        break;
+      }
+    }
+    if (endMs <= ev.startMs) continue;
+    cues.push(`${formatMsToVtt(ev.startMs)} --> ${formatMsToVtt(endMs)}\n${ev.text}`);
+  }
+
+  if (cues.length === 0) {
+    throw new Error('У файлі AQTitle (.aqt) не знайдено коректних реплік');
+  }
+
+  return `WEBVTT\n\n${cues.join('\n\n')}\n`;
+}
+
+/**
+ * Конвертує субтитри формату VPlayer (.vplayer, .cap — `HH:MM:SS:Text`) у WebVTT.
+ * @param {string} vplayerText
+ * @returns {string}
+ */
+export function convertVplayerToVtt(vplayerText) {
+  if (typeof vplayerText !== 'string') {
+    throw new Error('Порожній або некоректний вміст VPlayer (.vplayer/.cap)');
+  }
+
+  const cleaned = stripBom(vplayerText).replace(/\r\n?/g, '\n').trim();
+  if (!cleaned) {
+    throw new Error('Файл VPlayer порожній');
+  }
+
+  const events = [];
+  for (const rawLine of cleaned.split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    const match = /^(\d{1,2}):(\d{2}):(\d{2})[:\s](.*)$/.exec(line);
+    if (!match) continue;
+
+    const h = Number(match[1]);
+    const m = Number(match[2]);
+    const s = Number(match[3]);
+    if (m > 59 || s > 59) continue;
+
+    const startMs = ((h * 60 + m) * 60 + s) * 1000;
+    const text = match[4]
+      .split('|')
+      .map((part) => part.trim().replace(/-->/g, '--&gt;'))
+      .filter((part) => part.length > 0)
+      .join('\n');
+
+    events.push({ startMs, text });
+  }
+
+  events.sort((a, b) => a.startMs - b.startMs);
+
+  const cues = [];
+  for (let i = 0; i < events.length; i += 1) {
+    const ev = events[i];
+    if (!ev.text) continue;
+
+    let endMs = ev.startMs + 4000;
+    for (let j = i + 1; j < events.length; j += 1) {
+      if (events[j].startMs > ev.startMs) {
+        endMs = events[j].startMs;
+        break;
+      }
+    }
+    if (endMs <= ev.startMs) continue;
+    cues.push(`${formatMsToVtt(ev.startMs)} --> ${formatMsToVtt(endMs)}\n${ev.text}`);
+  }
+
+  if (cues.length === 0) {
+    throw new Error('У файлі VPlayer (.vplayer/.cap) не знайдено коректних реплік');
+  }
+
+  return `WEBVTT\n\n${cues.join('\n\n')}\n`;
+}
+
+/**
+ * Розбирає вміст файлу субтитрів або текстів пісень (18 форматів:
  * .vtt, .srt, .ass/.ssa, .sbv, .ttml/.dfxp/.xml, .lrc, .sub [MicroDVD + SubViewer 2.0],
- * .smi/.sami, .txt [MPL2], .stl, .rt, .jss, .scc) і повертає валідний WebVTT.
+ * .smi/.sami, .txt [MPL2], .stl, .rt, .jss, .scc, .usf, .pjs, .aqt, .vplayer/.cap)
+ * і повертає валідний WebVTT.
  * @param {string} content
  * @param {string} [filename]
- * @returns {{ vttContent: string, format: 'vtt' | 'srt' | 'ass' | 'sbv' | 'ttml' | 'lrc' | 'sub' | 'subviewer' | 'sami' | 'mpl2' | 'stl' | 'rt' | 'jss' | 'scc' }}
+ * @returns {{ vttContent: string, format: 'vtt' | 'srt' | 'ass' | 'sbv' | 'ttml' | 'lrc' | 'sub' | 'subviewer' | 'sami' | 'mpl2' | 'stl' | 'rt' | 'jss' | 'scc' | 'usf' | 'pjs' | 'aqt' | 'vplayer' }}
  */
 export function parseSubtitleFileContent(content, filename = '') {
   const lower = String(filename || '').toLowerCase();
   const trimmed = stripBom(String(content || '')).trim();
+
+  if (lower.endsWith('.usf')) {
+    return { vttContent: convertUsfToVtt(trimmed), format: 'usf' };
+  }
+
+  if (lower.endsWith('.pjs')) {
+    return { vttContent: convertPjsToVtt(trimmed), format: 'pjs' };
+  }
+
+  if (lower.endsWith('.aqt')) {
+    return { vttContent: convertAqtToVtt(trimmed), format: 'aqt' };
+  }
+
+  if (lower.endsWith('.vplayer') || lower.endsWith('.cap')) {
+    return { vttContent: convertVplayerToVtt(trimmed), format: 'vplayer' };
+  }
 
   if (lower.endsWith('.smi') || lower.endsWith('.sami')) {
     return { vttContent: convertSamiToVtt(trimmed), format: 'sami' };
@@ -1331,6 +1607,9 @@ export function parseSubtitleFileContent(content, filename = '') {
   }
 
   if (lower.endsWith('.ttml') || lower.endsWith('.dfxp') || lower.endsWith('.xml')) {
+    if (/<usfsubtitles\b|<subtitle\b[^>]*\bstart\s*=/i.test(trimmed)) {
+      return { vttContent: convertUsfToVtt(trimmed), format: 'usf' };
+    }
     return { vttContent: convertTtmlToVtt(trimmed), format: 'ttml' };
   }
 
@@ -1380,6 +1659,9 @@ export function parseSubtitleFileContent(content, filename = '') {
   if (/^Scenarist_SCC/im.test(trimmed)) {
     return { vttContent: convertSccToVtt(trimmed), format: 'scc' };
   }
+  if (/<usfsubtitles\b|<subtitle\b[^>]*\bstart\s*=/i.test(trimmed)) {
+    return { vttContent: convertUsfToVtt(trimmed), format: 'usf' };
+  }
   if (/<sami\b|<sync\b[^>]*\bstart\s*=/i.test(trimmed)) {
     return { vttContent: convertSamiToVtt(trimmed), format: 'sami' };
   }
@@ -1389,6 +1671,12 @@ export function parseSubtitleFileContent(content, filename = '') {
   if (/<tt\b/i.test(trimmed) || /<p\b[^>]*\bbegin\s*=/i.test(trimmed)) {
     return { vttContent: convertTtmlToVtt(trimmed), format: 'ttml' };
   }
+  if (/^-->>\s*\d+/m.test(trimmed)) {
+    return { vttContent: convertAqtToVtt(trimmed), format: 'aqt' };
+  }
+  if (/^\d+\s*,\s*\d+\s*,\s*"/m.test(trimmed)) {
+    return { vttContent: convertPjsToVtt(trimmed), format: 'pjs' };
+  }
   if (/^\[Script Info\]/im.test(trimmed) || /^Dialogue\s*:/im.test(trimmed)) {
     return { vttContent: convertAssToVtt(trimmed), format: 'ass' };
   }
@@ -1397,6 +1685,9 @@ export function parseSubtitleFileContent(content, filename = '') {
   }
   if (/^\{\d+\}\{\d+\}/m.test(trimmed)) {
     return { vttContent: convertMicroDvdToVtt(trimmed), format: 'sub' };
+  }
+  if (/^\d{1,2}:\d{2}:\d{2}:[^\s\d]/m.test(trimmed)) {
+    return { vttContent: convertVplayerToVtt(trimmed), format: 'vplayer' };
   }
   if (/^\d{2}:\d{2}:\d{2}[:.;]\d{2}\s*,\s*\d{2}:\d{2}:\d{2}[:.;]\d{2}\s*,/m.test(trimmed)) {
     return { vttContent: convertSpruceStlToVtt(trimmed), format: 'stl' };

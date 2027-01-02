@@ -89,6 +89,46 @@ html[data-android-pip="true"] .big-play-btn {
   margin: 0 auto;
 }
 
+/* === Полотно браузерного ретро-відео (Autodesk FLI/FLC 1989) === */
+.retro-canvas-wrap {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--stage-bg);
+  pointer-events: none;
+}
+
+.retro-canvas {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.retro-era-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background: rgb(17 19 21 / 0.88);
+  border: 1px solid rgb(240 185 77 / 0.45);
+  color: var(--hud-accent-amber);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.retro-canvas-badge {
+  position: absolute;
+  top: 56px;
+  right: 16px;
+}
+
 /* === Оверлей аудіорежиму (.audio-stage-cover) === */
 .audio-stage-cover {
   position: absolute;

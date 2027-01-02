@@ -4,13 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Видиво — Український кросплатформенний відеоплеєр</title>
-  <meta name="description" content="Видиво v1.5.0 — український відеоплеєр для всіх платформ усіх часів (1993–2027): Windows, macOS, Linux, Android/Android TV, iPhone 11/iPad, 35+ ОС і архітектур (BSD, Solaris, AIX, Plan 9, RISC-V, Raspberry Pi), Smart TV (Tizen/webOS), консолі (Gamepad API), Legacy ES5 (2009–2017), Retro HTML 3.2 (1993–2008), Docker і термінал.">
+  <meta name="description" content="Видиво v1.6.0 — український відеоплеєр для всіх платформ і 150+ форматів усіх часів (1983–2027): 39 Go-бінарників, WASI WebAssembly, Python Universal, MS-DOS/Win9x/XP, Haiku, Smart TV, консолі, браузерні декодери AIFF/AU/VOC/MIDI/FLI, 18 субтитрів, 7 плейлистів і FFmpeg.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#111315" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#F6F4EF" media="(prefers-color-scheme: light)">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Видиво — Український відеоплеєр для всіх платформ усіх часів">
-  <meta property="og:description" content="Вільний український медіаплеєр для кожної епохи: Windows, macOS, Linux, Android TV, iPhone 11, iPad, 35+ ОС/CPU (BSD, Solaris, AIX, Plan 9, RISC-V), Smart TV, консолі, Legacy (2009–2017), Retro HTML 3.2 (1993–2008), Docker і термінал.">
+  <meta property="og:title" content="Видиво v1.6 — Усі платформи й формати всіх часів (1983–2027)">
+  <meta property="og:description" content="Вільний український медіаплеєр: 150+ форматів (AIFF 1988, AU/VOC 1989, MIDI/KAR 1983, FLI/FLC 1989, 18 субтитрів, 7 плейлистів, FFmpeg) і 40+ платформ (39 Go, WASI, Python, DOS/Win9x, Haiku, Smart TV, консолі, Legacy/Retro).">
   <meta property="og:image" content="https://joncarterisaman-source.github.io/vydyvo-video-player/proof/01-desktop-dark-playing.png">
   <link rel="icon" type="image/svg+xml" href="../icons/favicon.svg">
   <link rel="apple-touch-icon" sizes="180x180" href="../icons/apple-touch-icon-180.png">
@@ -56,10 +56,10 @@
   <main id="main-content">
     <section id="top" class="hero">
       <div class="container hero-centered">
-        <p class="eyebrow" data-i18n="heroEyebrow">Відкритий код · Без реклами · 100% українською · 1993–2027</p>
-        <h1 data-i18n="heroTitle">Український відеоплеєр для всіх платформ усіх часів</h1>
+        <p class="eyebrow" data-i18n="heroEyebrow">Відкритий код · Без реклами · 100% українською · 1983–2027</p>
+        <h1 data-i18n="heroTitle">Український відеоплеєр для всіх платформ і форматів усіх часів</h1>
         <p class="hero-lead" data-i18n="heroLead">
-          «Видиво» v1.5 — «Усі платформи всіх часів» та «Усі існуючі формати»: iPhone 11, iPad, macOS, Windows (x64/ARM64/32-bit), Linux (x86/ARM/RISC-V/PPC64/s390x/MIPS), Android і Android TV, FreeBSD/OpenBSD/NetBSD/Solaris/AIX/Plan 9, Smart TV (Tizen/webOS), консолі з Gamepad API, класичні ОС 2009–2017 (/legacy/), ретро-браузери 1993–2008 (/retro/), Docker і ANSI-термінал.
+          «Видиво» v1.6 — 150+ форматів усіх часів (1983–2027) і 40+ платформ: 39 Go-бінарників (Win/Mac/Linux/BSD/Solaris/AIX/Plan 9), WASI WebAssembly, Python Universal, MS-DOS/Win9x/XP, Haiku, Smart TV, консолі, Legacy/Retro, браузерні декодери AIFF 1988, Sun AU 1989, Sound Blaster VOC 1989, MIDI/KAR 1983, Autodesk FLI/FLC 1989, 18 форматів субтитрів, 7 плейлистів і універсальний FFmpeg.
         </p>
 
         <div class="hero-download-center">
@@ -70,7 +70,7 @@
             data-i18n="heroDownloadCenter"
           >Завантажити Видиво</a>
           <p id="detected-platform-hint" class="detected-hint" data-i18n="heroDownloadHint">
-            Windows · macOS · Linux · Android / TV · iPhone 11 &amp; iPad · 35+ BSD/Unix/RISC-V · Smart TV · Legacy (2009+) · Retro (1993+)
+            40+ платформ: 39 Go · WASI · Python · DOS/Win9x · Haiku · Android TV · iPhone 11 &amp; iPad · Smart TV · Legacy / Retro
           </p>
           <div class="hero-secondary-actions">
             <a href="../index.html" class="btn btn-secondary" data-i18n="heroLaunch">Відкрити веб-плеєр онлайн</a>
@@ -82,8 +82,8 @@
 
         <dl class="hero-stats" aria-label="Ключові показники">
           <div>
-            <dt data-i18n="statPlatformsLabel">Платформи</dt>
-            <dd>35+ ОС/CPU · Smart TV · Консолі · Retro 1993+</dd>
+            <dt data-i18n="statPlatformsLabel">Платформи та формати</dt>
+            <dd>40+ платформ · 150+ форматів (1983–2027)</dd>
           </div>
           <div>
             <dt data-i18n="statPrivacyLabel">Приватність</dt>
@@ -112,9 +112,9 @@
     <section id="platforms" class="section">
       <div class="container">
         <div class="section-head">
-          <h2 data-i18n="platformsTitle">Усі платформи всіх часів (1993–2027)</h2>
+          <h2 data-i18n="platformsTitle">40+ платформ усіх часів (1983–2027)</h2>
           <p class="section-sub" data-i18n="platformsSub">
-            Оберіть будь-який пристрій будь-якої епохи: сучасні ПК і смартфони, 35+ компільованих Go-бінарників для BSD/Unix/RISC-V/Raspberry Pi/Plan 9, Smart TV, ігрові консолі, Docker/NAS, класичний ES5-режим (2009–2017) і чистий HTML 3.2 без JS (1993–2008).
+            Оберіть будь-який пристрій будь-якої епохи: 39 Go-бінарників для Windows/macOS/Linux/BSD/Solaris/AIX/Plan 9, WASI WebAssembly, Python Universal, MS-DOS/Win9x/XP, Haiku, Smart TV, консолі, Docker/NAS, класичний /legacy/ та чистий /retro/.
           </p>
         </div>
 
@@ -211,10 +211,10 @@
           </article>
 
           <article class="platform-card">
-            <h3 data-i18n="cardLegacyTitle">Класичні та Ретро-системи (1993–2017)</h3>
-            <p class="platform-meta">IE 4–11 · Netscape · Lynx · Amiga · Symbian · KaiOS · DOS · LAN</p>
+            <h3 data-i18n="cardLegacyTitle">Класичні та Ретро-системи (1983–2017)</h3>
+            <p class="platform-meta">MS-DOS / FreeDOS · Win9x/XP (.hta) · Haiku · IE 4–11 · Lynx · Amiga · compat.txt</p>
             <p data-i18n="cardLegacyDesc">
-              Окремий режим /legacy/ (чистий ES5) для Windows XP/7, старих iOS/Android, BlackBerry, KaiOS, PS3/Wii U та нульовий-JS режим /retro/ (HTML 3.2 + M3U/PLS) для Lynx, Mosaic, Amiga, Winamp і WMP 6.4.
+              Батник VYDYVO.BAT для MS-DOS/Win9x, лаунчер .hta для Windows 98–XP, Haiku/BeOS скрипт, текстовий каталог /retro/compat.txt для 1980-х терміналів/telnet/curl, плюс /legacy/ (ES5) і /retro/ (HTML 3.2).
             </p>
             <div class="card-actions">
               <a href="../legacy/index.html" class="btn btn-primary" data-i18n="cardOpenLegacy">Відкрити /legacy/</a>
@@ -223,10 +223,10 @@
           </article>
 
           <article class="platform-card">
-            <h3 data-i18n="cardServerTitle">Термінал (SSH/ANSI), Docker &amp; NAS</h3>
-            <p class="platform-meta">Dockerfile · Synology · TrueNAS · Termux · Cygwin · WSL · VT100</p>
+            <h3 data-i18n="cardServerTitle">WASI, Python Universal, Docker &amp; Термінал</h3>
+            <p class="platform-meta">WASI .wasm · Python 3 (0 pip) · Dockerfile · Synology · TrueNAS · Termux · VT100</p>
             <p data-i18n="cardServerDesc">
-              Режим --lan роздає «Видиво» по домашній мережі на будь-які старі пристрої, --tui відтворює відео просто в ANSI-терміналі, а Docker/Compose запускають плеєр на NAS, Proxmox і Kubernetes.
+              WebAssembly WASI-модуль (.wasm), універсальний Python 3 сервер без залежностей (HTTP 206 + FFmpeg для IRIX/OpenVMS/z/OS/Haiku/Pi), --lan роздача, --tui ANSI-відео й Docker/Compose для NAS.
             </p>
             <div class="card-actions">
               <a href="https://github.com/joncarterisaman-source/vydyvo-video-player/blob/main/Dockerfile" class="btn btn-primary" target="_blank" rel="noopener">Docker / NAS</a>
@@ -246,16 +246,16 @@
 
         <div class="feature-grid">
           <div class="feature-item">
-            <h3 data-i18n="feat1Title">14 форматів субтитрів і текстів із 7 кодуваннями</h3>
-            <p data-i18n="feat1Desc">Підтримка .vtt, .srt, .ass, .ssa, .sbv, .ttml, .sub, .lrc, .smi, .stl, .rt, .jss, .scc та MPL2 з автовизначенням 7 кодувань (UTF-8/UTF-16/Windows-1251/KOI8-U тощо), зсувом таймінгу й контрастом до 19.34:1.</p>
+            <h3 data-i18n="feat1Title">18 форматів субтитрів і текстів із 7 кодуваннями</h3>
+            <p data-i18n="feat1Desc">Підтримка .vtt, .srt, .ass, .ssa, .sbv, .ttml, .sub, .lrc, .smi, .stl, .rt, .jss, .scc, .usf, .pjs, .aqt та MPL2 з автовизначенням 7 кодувань (UTF-8/UTF-16/Windows-1251/KOI8-U тощо) й контрастом до 19.34:1.</p>
           </div>
           <div class="feature-item">
-            <h3 data-i18n="feat2Title">40+ відеоформатів, 4 протоколи та FFmpeg-транскодер</h3>
-            <p data-i18n="feat2Desc">4 потокові протоколи (HLS, MPEG-DASH, FLV, MPEG-TS) і 40+ відеоформатів (MP4, WebM, MKV, MOV, AVI, WMV, ASF, VOB, MPG, RMVB, 3GP, MXF) із автоматичним on-the-fly FFmpeg-транскодером на Windows, Linux і macOS.</p>
+            <h3 data-i18n="feat2Title">150+ форматів (1983–2027), декодери та FFmpeg</h3>
+            <p data-i18n="feat2Desc">Вбудовані браузерні декодери AIFF 1988, Sun AU 1989, Sound Blaster VOC 1989, MIDI/KAR 1983 та Autodesk FLI/FLC 1989 + потоки HLS/DASH/FLV/TS і універсальний FFmpeg-транскодер для AVI/WMV/VOB/SMK/BIK/ROQ/MKV.</p>
           </div>
           <div class="feature-item">
-            <h3 data-i18n="feat3Title">25+ аудіоформатів і 5 форматів плейлистів</h3>
-            <p data-i18n="feat3Desc">MP3, FLAC, Opus, WAV, M4A, AAC, ALAC, WMA, AIFF, APE, WavPack, AC-3, DTS, DSF/DFF із текстами LRC, а також 5 форматів плейлистів (.m3u, .xspf, .pls, .asx/.wpl, .cue), закладки таймкодів і A–B повтор.</p>
+            <h3 data-i18n="feat3Title">Усі аудіоформати та 7 форматів плейлистів</h3>
+            <p data-i18n="feat3Desc">MP3/MP2/FLAC/Opus/WAV/M4A/AAC/ALAC/WMA/AIFF/AU/VOC/MIDI/APE/WavPack/AC-3/DTS/DSF із текстами LRC, плюс 7 форматів плейлистів (.m3u, .xspf, .pls, .asx/.wpl, .b4s, .smil, .cue) і A–B повтор.</p>
           </div>
           <div class="feature-item">
             <h3 data-i18n="feat4Title">Співвідношення сторін і корекція зображення</h3>

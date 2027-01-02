@@ -22,12 +22,15 @@ import { deriveTitleFromUrl, validateVideoUrl } from '../utils/url-validator.js'
 import { createGamepadController } from '../utils/gamepad.js';
 import {
   parseAsxWplPlaylist,
+  parseB4sPlaylist,
   parseCueSheet,
   parseM3uPlaylist,
   parsePlsPlaylist,
+  parseSmilPlaylist,
   parseXspfPlaylist,
 } from '../utils/playlists.js';
 import {
+  ALL_SUPPORTED_EXTENSIONS,
   detectMediaFormat,
   getExtension,
   isAudioExtension,
@@ -38,6 +41,8 @@ import {
   isTranscodeRecommended,
   stripMediaExtension,
 } from '../utils/formats.js';
+import { decodeRetroAudioToWav, isBrowserRetroAudio } from '../utils/retro-audio.js';
+import { decodeFlic, isBrowserRetroVideo } from '../utils/retro-video.js';
 
 const FRAME_STEP_SECONDS = 1 / 30;
 const MAX_SUBTITLE_BYTES = 5 * 1024 * 1024; // 5 МБ (M-8)
@@ -79,10 +84,11 @@ const TEXT_INPUT_TYPES = new Set([
  *   targetIsInteractive?: boolean,
  *   hasOpenDialog?: boolean,
  *   isShortcutsDialogOpen?: boolean,
+ *   isFormatsDialogOpen?: boolean,
  *   isSettingsPopoverOpen?: boolean,
  *   supportsNativePopover?: boolean
  * }} context
- * @returns {'ignore' | 'close-shortcuts' | 'close-popover-fallback' | 'handle'}
+ * @returns {'ignore' | 'close-shortcuts' | 'close-formats' | 'close-popover-fallback' | 'handle'}
  */
 export function classifyShortcutEvent(event, context = {}) {
   if (!event || event.ctrlKey || event.metaKey || event.altKey) {
@@ -91,11 +97,15 @@ export function classifyShortcutEvent(event, context = {}) {
 
   // Відкривати/закривати «Гарячі клавіші» лише по символу '?' (щоб українська кома Shift+Slash не спрацьовувала!)
   const isHelpCombo = event.key === '?';
+  const isBlueKey = event.key === 'ColorF3Blue' || event.code === 'ColorF3Blue';
 
   // 1. Відкритий будь-який <dialog open>
   if (context.hasOpenDialog) {
     if (isHelpCombo && context.isShortcutsDialogOpen) {
       return 'close-shortcuts';
+    }
+    if (isBlueKey && context.isFormatsDialogOpen) {
+      return 'close-formats';
     }
     return 'ignore';
   }
@@ -295,6 +305,8 @@ export function createPlayerController({ dom, store, renderer }) {
   let hlsInstance = null;
   let dashInstance = null;
   let mpegtsInstance = null;
+  let activeRetroAudioUrl = null;
+  let retroVideoState = null;
   let wakeLockSentinel = null;
   let sleepMode = 'off';
   let sleepDeadlineMs = 0;
@@ -812,8 +824,65 @@ export function createPlayerController({ dom, store, renderer }) {
     sentinel.release().catch(() => {});
   }
 
-  // === Життєвий цикл потокових рушіїв (HLS.js, dash.js, mpegts.js) ===
+  // === Життєвий цикл браузерних ретро-декодерів (AIFF/AU/VOC/MIDI-KAR, FLI/FLC) ===
+  function revokeRetroAudioUrl() {
+    if (activeRetroAudioUrl) {
+      try {
+        URL.revokeObjectURL(activeRetroAudioUrl);
+      } catch {
+        /* Ігноруємо помилки відкликання */
+      }
+      activeRetroAudioUrl = null;
+    }
+  }
+
+  function renderRetroVideoFrame(stateObj) {
+    if (!stateObj || !dom.retroCanvas) return;
+    const { flic, frameIdx } = stateObj;
+    const frame = flic.frames[frameIdx];
+    if (!frame) return;
+    const ctx = dom.retroCanvas.getContext('2d');
+    if (!ctx) return;
+    const imgData = ctx.createImageData(flic.width, flic.height);
+    imgData.data.set(frame);
+    ctx.putImageData(imgData, 0, 0);
+  }
+
+  function stopRetroVideoTimer() {
+    if (retroVideoState?.timerId) {
+      clearInterval(retroVideoState.timerId);
+      retroVideoState.timerId = null;
+    }
+  }
+
+  function startRetroVideoTimer() {
+    if (!retroVideoState) return;
+    stopRetroVideoTimer();
+    const delay = Math.max(16, retroVideoState.flic.frameDelayMs);
+    retroVideoState.timerId = window.setInterval(() => {
+      if (!retroVideoState || !retroVideoState.playing) return;
+      retroVideoState.frameIdx = (retroVideoState.frameIdx + 1) % retroVideoState.flic.frames.length;
+      renderRetroVideoFrame(retroVideoState);
+      const curSec = (retroVideoState.frameIdx * retroVideoState.flic.frameDelayMs) / 1000;
+      renderer.renderTimeAndSeek({
+        currentTime: curSec,
+        duration: retroVideoState.totalDuration,
+        isLoading: false,
+        isScrubbing,
+      });
+    }, delay);
+  }
+
+  function stopRetroVideo() {
+    stopRetroVideoTimer();
+    retroVideoState = null;
+    renderer.renderRetroVideoMode(false);
+  }
+
+  // === Життєвий цикл потокових та ретро-рушіїв (HLS.js, dash.js, mpegts.js, retro-audio/video) ===
   function destroyStreamingEngines() {
+    stopRetroVideo();
+    revokeRetroAudioUrl();
     if (hlsInstance) {
       try {
         hlsInstance.destroy();
@@ -1231,6 +1300,128 @@ export function createPlayerController({ dom, store, renderer }) {
       return;
     }
 
+    const isRetroAudio = isBrowserRetroAudio(chosenSrc) || isBrowserRetroAudio(sourceHint);
+    const isRetroVideo = isBrowserRetroVideo(chosenSrc) || isBrowserRetroVideo(sourceHint);
+
+    if (isRetroAudio) {
+      const fetchUrl = chosenSrc.startsWith('blob:') ? chosenSrc : resolveAbsoluteAssetUrl(chosenSrc) || chosenSrc;
+      fetch(fetchUrl)
+        .then((res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.arrayBuffer();
+        })
+        .then((buf) => {
+          if (!isActiveGeneration(gen)) return;
+          const decoded = decodeRetroAudioToWav(buf, sourceHint || chosenSrc);
+          revokeRetroAudioUrl();
+          const wavUrl = URL.createObjectURL(decoded.wavBlob);
+          activeRetroAudioUrl = wavUrl;
+
+          video.isAudio = true;
+          video.formatBadge = decoded.formatLabel;
+          store.updateVideoDuration(video.id, decoded.duration);
+
+          if (decoded.vttLyrics && !video.subtitles.some((s) => s.label === 'Караоке (MIDI/KAR)')) {
+            const karBlob = new Blob([decoded.vttLyrics], { type: 'text/vtt;charset=utf-8' });
+            const karUrl = URL.createObjectURL(karBlob);
+            store.addSubtitleTrack(video.id, {
+              label: 'Караоке (MIDI/KAR)',
+              srclang: 'uk',
+              src: karUrl,
+              isObjectUrl: true,
+            });
+            rebuildVideoTracks(video, gen);
+            renderer.renderSubtitleControls(video, store.getState().settings, {
+              onSelectTrack: handleSelectSubtitleTrack,
+            });
+          }
+
+          renderer.renderAudioMode(true, video.title, decoded.formatLabel);
+          renderer.renderVideoMeta(video, { duration: decoded.duration, isAudio: true });
+          refreshPlaylistUI();
+
+          videoEl.src = wavUrl;
+          videoEl.load();
+          if (autoplay) safePlay(gen);
+        })
+        .catch(() => {
+          if (!isActiveGeneration(gen)) return;
+          isLoading = false;
+          renderer.renderLoading(false);
+          const msg = 'Не вдалося декодувати ретро-аудіофайл у браузері. Перевірте цілісність файлу.';
+          renderer.renderError(msg);
+          renderer.announce(`Помилка декодування: ${msg}`);
+        });
+      return;
+    }
+
+    if (isRetroVideo) {
+      const fetchUrl = chosenSrc.startsWith('blob:') ? chosenSrc : resolveAbsoluteAssetUrl(chosenSrc) || chosenSrc;
+      videoEl.pause();
+      videoEl.removeAttribute('src');
+      videoEl.load();
+      fetch(fetchUrl)
+        .then((res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.arrayBuffer();
+        })
+        .then((buf) => {
+          if (!isActiveGeneration(gen)) return;
+          const flic = decodeFlic(buf);
+          const totalDuration = Math.max(0.1, (flic.frames.length * flic.frameDelayMs) / 1000);
+          video.isAudio = false;
+          video.formatBadge = flic.formatLabel;
+          store.updateVideoDuration(video.id, totalDuration);
+
+          retroVideoState = {
+            flic,
+            frameIdx: 0,
+            playing: Boolean(autoplay),
+            timerId: null,
+            totalDuration,
+            videoId: video.id,
+          };
+
+          isLoading = false;
+          renderer.renderLoading(false);
+          renderer.renderAudioMode(false, '');
+          renderer.renderRetroVideoMode(true, {
+            width: flic.width,
+            height: flic.height,
+            badge: flic.formatLabel,
+          });
+          renderRetroVideoFrame(retroVideoState);
+          renderer.renderVideoMeta(video, {
+            duration: totalDuration,
+            videoWidth: flic.width,
+            videoHeight: flic.height,
+            isAudio: false,
+          });
+          renderer.renderTimeAndSeek({
+            currentTime: 0,
+            duration: totalDuration,
+            isLoading: false,
+            isScrubbing: false,
+          });
+          renderer.renderPlayState({ paused: !retroVideoState.playing, ended: false });
+          refreshPlaylistUI();
+          if (retroVideoState.playing) {
+            startRetroVideoTimer();
+            scheduleHideControls();
+          }
+        })
+        .catch(() => {
+          if (!isActiveGeneration(gen)) return;
+          stopRetroVideo();
+          isLoading = false;
+          renderer.renderLoading(false);
+          const msg = 'Не вдалося декодувати ретро-анімацію Autodesk FLI/FLC. Перевірте цілісність файлу.';
+          renderer.renderError(msg);
+          renderer.announce(`Помилка декодування: ${msg}`);
+        });
+      return;
+    }
+
     videoEl.src = chosenSrc;
     videoEl.load();
 
@@ -1262,6 +1453,22 @@ export function createPlayerController({ dom, store, renderer }) {
     if (!video) return;
     cancelAutonext();
 
+    if (retroVideoState) {
+      retroVideoState.playing = !retroVideoState.playing;
+      if (retroVideoState.playing) {
+        startRetroVideoTimer();
+        renderer.renderPlayState({ paused: false, ended: false });
+        renderer.announce('Відтворення');
+        scheduleHideControls();
+      } else {
+        stopRetroVideoTimer();
+        renderer.renderPlayState({ paused: true, ended: false });
+        renderer.announce('Пауза');
+        showControls(true);
+      }
+      return;
+    }
+
     if (videoEl.ended) {
       videoEl.currentTime = hasCompleteABLoop() ? store.getState().abLoop.a : 0;
       safePlay();
@@ -1279,6 +1486,29 @@ export function createPlayerController({ dom, store, renderer }) {
   }
 
   function seekTo(targetSeconds, { showOsdText = '', osdPosition = 'center', announceText = '' } = {}) {
+    if (retroVideoState) {
+      const duration = retroVideoState.totalDuration;
+      if (duration <= 0) return;
+      const clamped = clamp(targetSeconds, 0, duration);
+      const idx = clamp(
+        Math.floor((clamped / duration) * retroVideoState.flic.frames.length),
+        0,
+        retroVideoState.flic.frames.length - 1,
+      );
+      retroVideoState.frameIdx = idx;
+      renderRetroVideoFrame(retroVideoState);
+      renderer.renderTimeAndSeek({
+        currentTime: clamped,
+        duration,
+        isLoading: false,
+        isScrubbing: false,
+      });
+      if (showOsdText) renderer.showOsd(showOsdText, osdPosition);
+      if (announceText) renderer.announce(announceText);
+      showControls();
+      return;
+    }
+
     const duration = getDuration();
     if (duration <= 0) return;
     cancelAutonext();
@@ -1603,6 +1833,10 @@ export function createPlayerController({ dom, store, renderer }) {
         tracks = parsePlsPlaylist(text);
       } else if (ext === '.asx' || ext === '.wpl') {
         tracks = parseAsxWplPlaylist(text);
+      } else if (ext === '.b4s') {
+        tracks = parseB4sPlaylist(text);
+      } else if (ext === '.smil') {
+        tracks = parseSmilPlaylist(text);
       } else {
         tracks = parseM3uPlaylist(text);
       }
@@ -1633,7 +1867,7 @@ export function createPlayerController({ dom, store, renderer }) {
       renderer.announce(msg);
     } catch {
       renderer.showToast({
-        message: `Не вдалося прочитати плейлист «${file.name}». Підтримуються формати M3U, XSPF, PLS, ASX та WPL.`,
+        message: `Не вдалося прочитати плейлист «${file.name}». Підтримуються 7 форматів: M3U, XSPF, PLS, ASX, WPL, B4S та SMIL.`,
         type: 'error',
       });
     }
@@ -2447,7 +2681,7 @@ export function createPlayerController({ dom, store, renderer }) {
 
         const bookmarks = store.getBookmarks(storageKey);
         const isAudioTrack = Boolean(current.isAudio || videoEl.videoWidth === 0);
-        renderer.renderAudioMode(isAudioTrack, current.title);
+        renderer.renderAudioMode(isAudioTrack, current.title, current.formatBadge || '');
         renderer.renderLoading(false);
         renderer.renderVideoMeta(current, {
           duration,
@@ -2922,6 +3156,7 @@ export function createPlayerController({ dom, store, renderer }) {
           targetIsInteractive: target ? Boolean(target.closest('button, a, [role="tab"]')) : false,
           hasOpenDialog: Boolean(openDialog),
           isShortcutsDialogOpen: openDialog === dom.shortcutsDialog,
+          isFormatsDialogOpen: openDialog === dom.formatsDialog,
           isSettingsPopoverOpen: isSettingsOpen(),
           supportsNativePopover,
         });
@@ -2931,6 +3166,12 @@ export function createPlayerController({ dom, store, renderer }) {
         if (decision === 'close-shortcuts') {
           event.preventDefault();
           dom.shortcutsDialog.close();
+          return;
+        }
+
+        if (decision === 'close-formats') {
+          event.preventDefault();
+          dom.formatsDialog?.close();
           return;
         }
 
@@ -3436,14 +3677,38 @@ export function createPlayerController({ dom, store, renderer }) {
           statusText: mpegtsSupported ? 'Підтримується' : 'Не підтримується',
         },
         {
-          name: 'Субтитри (14 форматів)',
-          details: '.vtt, .srt, .ass/.ssa, .sbv, .ttml/.dfxp, .lrc, .sub (MicroDVD/SubViewer), .smi, .txt (MPL2), .stl, .rt, .jss, .scc + 7 кодувань',
+          name: 'Ретро-аудіо (1988–1989)',
+          details: 'Apple/Amiga AIFF (.aiff/.aif), Sun/NeXT AU (.au/.snd), Sound Blaster VOC (.voc) — офлайн PCM декодер',
           status: 'supported',
           statusText: 'Підтримується',
         },
         {
-          name: 'Плейлисти (5 + CUE)',
-          details: 'M3U/M3U8, XSPF, PLS, ASX, WPL та розділи CUE Sheet (.cue)',
+          name: 'MIDI / Караоке (1983)',
+          details: 'Standard MIDI (.mid/.midi/.kar) — поліфонічний ADSR-синтезатор + живі субтитри караоке',
+          status: 'supported',
+          statusText: 'Підтримується',
+        },
+        {
+          name: 'Autodesk FLI / FLC (1989)',
+          details: 'MS-DOS піксель-арт анімація (.fli/.flc) — чистий браузерний бінарний декодер на <canvas>',
+          status: 'supported',
+          statusText: 'Підтримується',
+        },
+        {
+          name: 'Субтитри (18 форматів)',
+          details: '.vtt, .srt, .ass/.ssa, .sbv, .ttml/.dfxp, .lrc, .sub, .smi, .txt (MPL2), .stl, .rt, .jss, .scc, .usf, .pjs, .aqt, .vplayer + 7 кодувань',
+          status: 'supported',
+          statusText: 'Підтримується',
+        },
+        {
+          name: 'Плейлисти (7 + CUE)',
+          details: 'M3U/M3U8, XSPF, PLS, ASX, WPL, B4S (Winamp), SMIL та розділи CUE Sheet (.cue)',
+          status: 'supported',
+          statusText: 'Підтримується',
+        },
+        {
+          name: `Реєстр ${ALL_SUPPORTED_EXTENSIONS.length}+ форматів (1983–2027)`,
+          details: '75+ відео, 55+ аудіо/MIDI/трекерів, 18 субтитрів, 7 плейлистів + CUE',
           status: 'supported',
           statusText: 'Підтримується',
         },

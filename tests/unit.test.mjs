@@ -11,6 +11,7 @@ import {
   parseTimecode,
 } from '../src/utils/time.js';
 import {
+  ALL_SUPPORTED_EXTENSIONS,
   AUDIO_EXTENSIONS,
   PLAYLIST_EXTENSIONS,
   SUBTITLE_EXTENSIONS,
@@ -25,11 +26,13 @@ import {
   stripMediaExtension,
 } from '../src/utils/formats.js';
 import {
+  convertAqtToVtt,
   convertAssToVtt,
   convertJacoSubToVtt,
   convertLrcToVtt,
   convertMicroDvdToVtt,
   convertMpl2ToVtt,
+  convertPjsToVtt,
   convertRealTextToVtt,
   convertSamiToVtt,
   convertSbvToVtt,
@@ -38,6 +41,8 @@ import {
   convertSrtToVtt,
   convertSubViewer2ToVtt,
   convertTtmlToVtt,
+  convertUsfToVtt,
+  convertVplayerToVtt,
   decodeSubtitleBytes,
   getOffsetActiveCues,
   normalizeVtt,
@@ -47,11 +52,19 @@ import {
 } from '../src/utils/subtitles.js';
 import {
   parseAsxWplPlaylist,
+  parseB4sPlaylist,
   parseCueSheet,
   parseM3uPlaylist,
   parsePlsPlaylist,
+  parseSmilPlaylist,
   parseXspfPlaylist,
 } from '../src/utils/playlists.js';
+import {
+  decodeRetroAudioToWav,
+  encodePcmToWav,
+  isBrowserRetroAudio,
+} from '../src/utils/retro-audio.js';
+import { decodeFlic, isBrowserRetroVideo } from '../src/utils/retro-video.js';
 import { deriveTitleFromUrl, validateVideoUrl } from '../src/utils/url-validator.js';
 import {
   DEFAULT_GAMEPAD_DEBOUNCE_MS,
@@ -1228,4 +1241,196 @@ test('legacy/ та retro/ (v1.5.0): суворий ES5 без innerHTML у legac
   const pls = readFileSync(resolve(retroDir, 'stream.pls'), 'utf8');
   const plsItems = parsePlsPlaylist(pls);
   assert.equal(plsItems.length, 4);
+});
+
+// === v1.6.0: «Усі формати всіх часів 1983–2027» — AIFF, Sun AU, VOC, MIDI/KAR, Autodesk FLI, 18 субтитрів, 7 плейлистів, 150+ розширень ===
+test('retro-audio.js (v1.6.0): декодування AIFF (1988), Sun AU μ-law (1989), Sound Blaster VOC (1989) та MIDI/KAR (1983) із караоке', async () => {
+  assert.equal(isBrowserRetroAudio('media/sample-classic.aiff'), true);
+  assert.equal(isBrowserRetroAudio('media/sample-sun.au?v=1'), true);
+  assert.equal(isBrowserRetroAudio('media/sample-dos.voc'), true);
+  assert.equal(isBrowserRetroAudio('media/sample-melody.kar'), true);
+  assert.equal(isBrowserRetroAudio('media/carpathians-dawn.mp4'), false);
+
+  const checkValidWav = async (blob) => {
+    assert.ok(blob instanceof Blob);
+    assert.equal(blob.type, 'audio/wav');
+    const ab = await blob.arrayBuffer();
+    const u8 = new Uint8Array(ab);
+    assert.equal(String.fromCharCode(u8[0], u8[1], u8[2], u8[3]), 'RIFF');
+    assert.equal(String.fromCharCode(u8[8], u8[9], u8[10], u8[11]), 'WAVE');
+    assert.ok(ab.byteLength > 44);
+  };
+
+  // encodePcmToWav sanity
+  const directWav = encodePcmToWav([new Float32Array([0, 0.5, -0.5, 1])], 16000);
+  await checkValidWav(directWav);
+
+  // 1. Apple/Amiga AIFF (1988)
+  const aiffBytes = readFileSync(resolve(process.cwd(), 'media/sample-classic.aiff'));
+  const aiffDec = decodeRetroAudioToWav(aiffBytes, 'sample-classic.aiff');
+  assert.equal(aiffDec.formatLabel, 'AIFF 1988');
+  assert.equal(aiffDec.sampleRate, 16000);
+  assert.equal(aiffDec.channels, 1);
+  assert.ok(aiffDec.duration >= 1.4 && aiffDec.duration <= 1.6);
+  await checkValidWav(aiffDec.wavBlob);
+
+  // 2. Sun/NeXT AU μ-law (1989)
+  const auBytes = readFileSync(resolve(process.cwd(), 'media/sample-sun.au'));
+  const auDec = decodeRetroAudioToWav(auBytes, 'sample-sun.au');
+  assert.equal(auDec.formatLabel, 'Sun AU 1989');
+  assert.equal(auDec.sampleRate, 8000);
+  assert.equal(auDec.channels, 1);
+  assert.ok(auDec.duration >= 1.4 && auDec.duration <= 1.6);
+  await checkValidWav(auDec.wavBlob);
+
+  // 3. Creative Sound Blaster VOC (1989, MS-DOS)
+  const vocBytes = readFileSync(resolve(process.cwd(), 'media/sample-dos.voc'));
+  const vocDec = decodeRetroAudioToWav(vocBytes, 'sample-dos.voc');
+  assert.equal(vocDec.formatLabel, 'Sound Blaster VOC 1989');
+  assert.ok(vocDec.sampleRate >= 10900 && vocDec.sampleRate <= 11100);
+  assert.ok(vocDec.duration >= 1.4 && vocDec.duration <= 1.6);
+  await checkValidWav(vocDec.wavBlob);
+
+  // 4. Standard MIDI / KAR (1983) + українське караоке «Ой у лузі червона калина»
+  const karBytes = readFileSync(resolve(process.cwd(), 'media/sample-melody.kar'));
+  const karDec = decodeRetroAudioToWav(karBytes, 'sample-melody.kar');
+  assert.equal(karDec.formatLabel, 'MIDI/KAR 1983');
+  assert.equal(karDec.channels, 2);
+  assert.ok(karDec.duration >= 4.0);
+  assert.ok(karDec.vttLyrics && karDec.vttLyrics.startsWith('WEBVTT\n\n'));
+  assert.ok(karDec.vttLyrics.includes('Ой у лузі червона калина'));
+  assert.ok(karDec.vttLyrics.includes('Україна'));
+  await checkValidWav(karDec.wavBlob);
+});
+
+test('retro-video.js (v1.6.0): бінарний декодер Autodesk Animator FLI/FLC (1989)', () => {
+  assert.equal(isBrowserRetroVideo('media/sample-retro.fli'), true);
+  assert.equal(isBrowserRetroVideo('anim/logo.FLC?t=1'), true);
+  assert.equal(isBrowserRetroVideo('media/carpathians-dawn.mp4'), false);
+
+  const fliBytes = readFileSync(resolve(process.cwd(), 'media/sample-retro.fli'));
+  const flic = decodeFlic(fliBytes);
+  assert.equal(flic.width, 160);
+  assert.equal(flic.height, 100);
+  assert.equal(flic.frames.length, 12);
+  assert.equal(flic.formatLabel, 'Autodesk FLI/FLC 1989');
+  assert.ok(flic.frameDelayMs >= 50 && flic.frameDelayMs <= 120);
+
+  // Кожен кадр є Uint8ClampedArray (RGBA) із синьо-жовтими пікселями прапора
+  const frame0 = flic.frames[0];
+  assert.ok(frame0 instanceof Uint8ClampedArray);
+  assert.equal(frame0.length, 160 * 100 * 4);
+  let hasBlue = false;
+  let hasYellow = false;
+  for (let i = 0; i < frame0.length; i += 4) {
+    const r = frame0[i];
+    const g = frame0[i + 1];
+    const b = frame0[i + 2];
+    if (b > 150 && r < 80) hasBlue = true;
+    if (r > 200 && g > 170 && b < 110) hasYellow = true;
+  }
+  assert.equal(hasBlue, true, 'Кадр FLI має містити сині пікселі прапора');
+  assert.equal(hasYellow, true, 'Кадр FLI має містити жовті пікселі прапора');
+
+  // Перевіряємо, що кадри анімації змінюються
+  let diffs = 0;
+  for (let i = 0; i < frame0.length; i += 4) {
+    if (frame0[i] !== flic.frames[3][i] || frame0[i + 2] !== flic.frames[3][i + 2]) diffs += 1;
+  }
+  assert.ok(diffs > 50, 'Анімація хвилі FLI має змінювати пікселі між кадрами');
+
+  assert.throws(() => decodeFlic(new Uint8Array(64)));
+});
+
+test('formats.js + subtitles.js + playlists.js + controller.js (v1.6.0): 150+ форматів, USF/PJS/AQT/VPlayer, B4S/SMIL та ColorF3Blue toggle', () => {
+  // 1. 150+ форматів (75+ відео, 55+ аудіо/MIDI/трекери, 18 субтитрів, 7 плейлистів + CUE)
+  assert.ok(VIDEO_EXTENSIONS.length >= 75, `Очікувалось >= 75 відео, є ${VIDEO_EXTENSIONS.length}`);
+  assert.ok(AUDIO_EXTENSIONS.length >= 55, `Очікувалось >= 55 аудіо, є ${AUDIO_EXTENSIONS.length}`);
+  assert.ok(SUBTITLE_EXTENSIONS.length >= 21, `Очікувалось >= 21 розширень субтитрів, є ${SUBTITLE_EXTENSIONS.length}`);
+  assert.ok(PLAYLIST_EXTENSIONS.length >= 9, `Очікувалось >= 9 розширень плейлистів, є ${PLAYLIST_EXTENSIONS.length}`);
+  assert.ok(ALL_SUPPORTED_EXTENSIONS.length >= 150, `Очікувалось >= 150 розширень, є ${ALL_SUPPORTED_EXTENSIONS.length}`);
+  assert.equal(detectMediaFormat({ fileName: 'retro.fli' }), 'FLI 1989');
+  assert.equal(detectMediaFormat({ fileName: 'retro.flc' }), 'FLC 1991');
+  assert.equal(detectMediaFormat({ fileName: 'song.kar' }), 'MIDI/KAR');
+  assert.equal(detectMediaFormat({ fileName: 'tracker.mod' }), 'MOD 1987');
+  assert.equal(detectMediaFormat({ fileName: 'game.bik' }), 'Bink');
+  assert.equal(existsSync(resolve(process.cwd(), 'media/sample-classic.avi')), true);
+
+  // 2. 4 нові парсери субтитрів (усього 18 форматів)
+  const usfRaw =
+    '<USFSubtitles><subtitles><subtitle start="00:00:01.000" stop="00:00:04.500">' +
+    '<text>Привіт із <b>USF</b><br/>XML &amp; субтитри</text></subtitle></subtitles></USFSubtitles>';
+  const usfParsed = parseSubtitleFileContent(usfRaw, 'film.usf');
+  assert.equal(usfParsed.format, 'usf');
+  assert.ok(usfParsed.vttContent.includes('00:00:01.000 --> 00:00:04.500\nПривіт із USF\nXML & субтитри'));
+  assert.throws(() => convertUsfToVtt('<USFSubtitles></USFSubtitles>'));
+
+  const pjsRaw = '15, 45, "Перший рядок PJS|Другий рядок"\n50, 80, "Слава Україні!"';
+  const pjsParsed = parseSubtitleFileContent(pjsRaw, 'anime.pjs');
+  assert.equal(pjsParsed.format, 'pjs');
+  assert.ok(pjsParsed.vttContent.includes('00:00:01.500 --> 00:00:04.500\nПерший рядок PJS\nДругий рядок'));
+  assert.throws(() => convertPjsToVtt('invalid'));
+
+  const aqtRaw = '-->> 25\nПерший рядок AQT\nДругий рядок\n-->> 100\n\n-->> 125\nФінальна репліка';
+  const aqtParsed = parseSubtitleFileContent(aqtRaw, 'movie.aqt');
+  assert.equal(aqtParsed.format, 'aqt');
+  assert.ok(aqtParsed.vttContent.includes('00:00:01.000 --> 00:00:04.000\nПерший рядок AQT\nДругий рядок'));
+  assert.ok(aqtParsed.vttContent.includes('00:00:05.000 --> 00:00:09.000\nФінальна репліка'));
+  assert.throws(() => convertAqtToVtt('no cues'));
+
+  const vplayerRaw = '00:00:01:Перший рядок VPlayer|Рядок два\n00:00:05:\n00:00:06:Третій рядок';
+  const vpParsed = parseSubtitleFileContent(vplayerRaw, 'movie.vplayer');
+  assert.equal(vpParsed.format, 'vplayer');
+  assert.ok(vpParsed.vttContent.includes('00:00:01.000 --> 00:00:05.000\nПерший рядок VPlayer\nРядок два'));
+  assert.ok(vpParsed.vttContent.includes('00:00:06.000 --> 00:00:10.000\nТретій рядок'));
+  assert.throws(() => convertVplayerToVtt('invalid'));
+
+  // 3. 2 нові парсери плейлистів (B4S Winamp + SMIL RealPlayer/QuickTime)
+  const b4sRaw = `<?xml version="1.0" encoding="UTF-8"?>
+    <WinampXML><playlist num_entries="2">
+      <entry Playstring="https://example.com/karpaty.mp3"><Name>&lt;b&gt;Карпати&lt;/b&gt;</Name><Length>185000</Length></entry>
+      <entry Playstring="javascript:alert(1)"><Name>XSS</Name></entry>
+    </playlist></WinampXML>`;
+  const b4sItems = parseB4sPlaylist(b4sRaw);
+  assert.equal(b4sItems.length, 1);
+  assert.deepEqual(b4sItems[0], {
+    title: 'Карпати',
+    url: 'https://example.com/karpaty.mp3',
+    duration: 185,
+  });
+
+  const smilRaw = `
+    <smil><body><seq>
+      <video src="https://example.com/film.mp4" title="Український фільм" dur="18s" />
+      <audio src="media/sample-classic.aiff" title="Класика AIFF" dur="1500ms" />
+      <ref src="file:///etc/passwd" title="Небезпечний" />
+    </seq></body></smil>`;
+  const smilItems = parseSmilPlaylist(smilRaw);
+  assert.equal(smilItems.length, 2);
+  assert.deepEqual(smilItems[0], {
+    title: 'Український фільм',
+    url: 'https://example.com/film.mp4',
+    duration: 18,
+  });
+  assert.deepEqual(smilItems[1], {
+    title: 'Класика AIFF',
+    url: 'media/sample-classic.aiff',
+    duration: 1.5,
+  });
+
+  // 4. Фікс ColorF3Blue: повторне натискання закриває відкритий #formats-dialog
+  assert.equal(
+    classifyShortcutEvent(
+      { key: 'ColorF3Blue', code: 'ColorF3Blue' },
+      { hasOpenDialog: true, isFormatsDialogOpen: true },
+    ),
+    'close-formats',
+  );
+  assert.equal(
+    classifyShortcutEvent(
+      { key: 'ColorF3Blue', code: 'ColorF3Blue' },
+      { hasOpenDialog: true, isFormatsDialogOpen: false },
+    ),
+    'ignore',
+  );
 });

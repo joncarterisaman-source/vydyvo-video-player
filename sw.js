@@ -1,10 +1,10 @@
 /**
- * Service Worker для офлайн-кешування оболонки відеоплеєра «Видиво» (v1.4.0).
+ * Service Worker для офлайн-кешування оболонки відеоплеєра «Видиво» (v1.6.0).
  * КРИТИЧНО для iOS Safari / iPhone 11: запити з заголовком Range, транскодер /__transcode/
  * та медіафайли ніколи не перехоплюються, щоб зберегти коректне перемотування.
  */
 
-const CACHE_NAME = 'vydyvo-shell-v6';
+const CACHE_NAME = 'vydyvo-shell-v7';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -26,6 +26,8 @@ const APP_SHELL_ASSETS = [
   './src/utils/formats.js',
   './src/utils/subtitles.js',
   './src/utils/playlists.js',
+  './src/utils/retro-audio.js',
+  './src/utils/retro-video.js',
   './src/utils/gamepad.js',
   './src/utils/url-validator.js',
   './src/utils/storage.js',
@@ -82,7 +84,7 @@ self.addEventListener('fetch', (event) => {
     request.headers.has('range') ||
     url.pathname.startsWith('/__transcode/') ||
     url.pathname.startsWith('/__external/') ||
-    /\.(mp4|m4v|webm|mkv|mov|qt|ogv|ogg|ogm|m3u8|mpd|m4s|flv|f4v|ts|m2ts|mts|trp|tp|avi|divx|xvid|wmv|asf|vob|mpg|mpeg|m2v|mpv|3gp|3g2|rm|rmvb|mxf|dv|wtv|dvr-ms|mp3|flac|wav|m4a|aac|oga|opus|wma|aiff|aif|aifc|alac|ape|wv|mpc|ac3|eac3|dts|amr|awb|caf|mka|ra|spx|tta|tak|dsf|dff|au|snd)$/i.test(
+    /\.(mp4|m4v|webm|mkv|mk3d|mov|qt|ogv|ogg|ogm|m3u8|mpd|m4s|flv|f4v|f4p|ts|m2ts|mts|trp|tp|avi|divx|xvid|wmv|asf|vob|mpg|mpeg|mpe|m1v|m2v|mpv|3gp|3g2|rm|rmvb|mxf|dv|wtv|dvr-ms|fli|flc|mp3|flac|wav|wave|m4a|aac|oga|opus|wma|aiff|aif|aifc|alac|ape|wv|mpc|ac3|eac3|dts|amr|awb|caf|mka|ra|spx|tta|tak|dsf|dff|au|snd|voc|mid|midi|kar|mod|s3m|xm|it)$/i.test(
       url.pathname,
     )
   ) {

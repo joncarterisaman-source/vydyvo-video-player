@@ -1,0 +1,151 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<html lang="uk">
+<head>
+  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+  <title>Видиво v1.6.0 — Класичний лаунчер Windows 98 SE / 2000 / XP / 7–11</title>
+  <HTA:APPLICATION
+    ID="VydyvoClassicHTA"
+    APPLICATIONNAME="Vydyvo Classic"
+    BORDER="thick"
+    CAPTION="yes"
+    MAXIMIZEBUTTON="yes"
+    MINIMIZEBUTTON="yes"
+    SHOWINTASKBAR="yes"
+    SINGLEINSTANCE="yes"
+    SYSMENU="yes"
+    VERSION="1.6.0"
+    WINDOWSTATE="normal"
+  />
+  <style type="text/css">
+    body {
+      background-color: #16181c;
+      color: #f3f1ea;
+      font-family: Tahoma, Arial, sans-serif;
+      font-size: 13px;
+      margin: 16px;
+    }
+    h1 {
+      color: #eab348;
+      font-size: 20px;
+      margin: 0 0 8px 0;
+    }
+    .box {
+      background-color: #20242b;
+      border: 1px solid #39404d;
+      padding: 12px;
+      margin-bottom: 12px;
+    }
+    label {
+      display: block;
+      margin-bottom: 4px;
+      font-weight: bold;
+      color: #d6dde8;
+    }
+    input.text {
+      width: 100%;
+      padding: 5px;
+      background-color: #111315;
+      color: #ffffff;
+      border: 1px solid #4a5568;
+      margin-bottom: 8px;
+    }
+    button {
+      background-color: #1e54c7;
+      color: #ffffff;
+      border: 1px solid #3b72e6;
+      padding: 6px 12px;
+      margin-right: 6px;
+      margin-bottom: 4px;
+      font-weight: bold;
+      cursor: hand;
+    }
+    button.alt {
+      background-color: #2d333e;
+      border-color: #4b5563;
+    }
+    #status {
+      color: #eab348;
+      margin-top: 8px;
+      font-size: 12px;
+    }
+  </style>
+  <script type="text/jscript">
+    // Чистий ES3 JScript для Windows 98 SE / 2000 / XP / Vista / 7 / 8 / 10 / 11
+    function setStatus(msg) {
+      var el = document.getElementById('status');
+      if (el) {
+        el.innerText = msg;
+      }
+    }
+
+    function getServerBase() {
+      var input = document.getElementById('serverUrl');
+      var val = input ? input.value : 'http://127.0.0.1:41731';
+      val = val.replace(/^\s+|\s+$/g, '');
+      if (val === '') {
+        val = 'http://127.0.0.1:41731';
+      }
+      if (val.charAt(val.length - 1) === '/') {
+        val = val.substring(0, val.length - 1);
+      }
+      return val;
+    }
+
+    function runShell(target) {
+      try {
+        var shell = new ActiveXObject('WScript.Shell');
+        shell.Run('"' + target + '"', 1, false);
+        setStatus('Відкрито: ' + target);
+      } catch (e) {
+        setStatus('Не вдалося запустити через WScript.Shell: ' + e.message);
+      }
+    }
+
+    function openMode(suffix) {
+      var url = getServerBase() + suffix;
+      runShell(url);
+    }
+
+    function openLocalMedia() {
+      var picker = document.getElementById('localFile');
+      var path = picker ? picker.value : '';
+      path = path.replace(/^\s+|\s+$/g, '');
+      if (path === '') {
+        setStatus('Оберіть локальний відео- або аудіофайл.');
+        return;
+      }
+      runShell(path);
+    }
+
+    function initWindow() {
+      try {
+        window.resizeTo(640, 470);
+      } catch (e) {
+        /* Ігноруємо обмеження розміру вікна */
+      }
+    }
+  </script>
+</head>
+<body onload="initWindow()">
+  <h1>&#9654; ВИДИВО v1.6.0 &mdash; Класичний лаунчер Windows</h1>
+  <p>Працює на Windows 98 SE, ME, 2000, XP, Vista, 7, 8, 10 та 11 без встановлення сучасних рушіїв.</p>
+
+  <div class="box">
+    <label for="localFile">1. Відкрити локальний відео- або аудіофайл (AVI / MPG / WMV / MP4 / MP3 / WAV / MIDI):</label>
+    <input id="localFile" type="file" class="text">
+    <button type="button" onclick="openLocalMedia()">Відтворити локальний файл</button>
+  </div>
+
+  <div class="box">
+    <label for="serverUrl">2. Підключитися до сервера «Видиво» у локальній мережі (<code>vydyvo --lan</code>):</label>
+    <input id="serverUrl" type="text" class="text" value="http://127.0.0.1:41731">
+    <div>
+      <button type="button" onclick="openMode('/legacy/')">Відкрити /legacy/ (IE 9–11 / Win7–XP)</button>
+      <button type="button" class="alt" onclick="openMode('/retro/')">Відкрити /retro/ (HTML 3.2 / Win98–IE4)</button>
+      <button type="button" class="alt" onclick="openMode('/')">Сучасна версія (/)</button>
+    </div>
+  </div>
+
+  <div id="status">Готово до роботи.</div>
+</body>
+</html>

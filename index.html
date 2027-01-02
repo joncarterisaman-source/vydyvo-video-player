@@ -169,14 +169,14 @@
     <input
       id="file-video-input"
       type="file"
-      accept=".mp4,.m4v,.webm,.mkv,.mov,.qt,.ogv,.ogg,.ogm,.m3u8,.mpd,.flv,.f4v,.ts,.m2ts,.mts,.trp,.tp,.avi,.divx,.xvid,.wmv,.asf,.vob,.mpg,.mpeg,.m2v,.mpv,.3gp,.3g2,.rm,.rmvb,.mxf,.dv,.wtv,.dvr-ms,.amv,.mod,.tod,.ivf,.y4m,.hevc,.h264,.h265,.av1,.bik,.smk,.nsv,.nuv,.roq,.swf,.mp3,.flac,.wav,.m4a,.aac,.oga,.opus,.wma,.aiff,.aif,.aifc,.alac,.ape,.wv,.mpc,.ac3,.eac3,.dts,.amr,.awb,.caf,.mka,.ra,.spx,.tta,.tak,.dsf,.dff,.au,.snd,.gsm,.voc,.m3u,.xspf,.pls,.asx,.wpl,.cue,video/*,audio/*"
+      accept=".mp4,.m4v,.webm,.mkv,.mk3d,.mov,.qt,.ogv,.ogg,.ogm,.hevc,.h265,.h264,.av1,.ivf,.y4m,.nut,.m3u8,.mpd,.m4s,.ts,.m2ts,.mts,.trp,.tp,.flv,.f4v,.f4p,.ism,.ismv,.avi,.divx,.xvid,.wmv,.asf,.mpg,.mpeg,.mpe,.m1v,.m2v,.mp2v,.mpv,.mpv2,.vob,.ifo,.dat,.svcd,.evo,.vro,.tod,.dv,.dif,.mxf,.gxf,.wtv,.dvr-ms,.tivo,.rec,.pvr,.3gp,.3g2,.3gpp,.3gp2,.rm,.rmvb,.rv,.ram,.smk,.bik,.bk2,.roq,.fli,.flc,.swf,.amv,.mtv,.nsv,.nuv,.vivo,.viv,.ogx,.mjpg,.mjpeg,.yuv,.gif,.apng,.mp3,.flac,.wav,.wave,.m4a,.m4b,.m4p,.m4r,.aac,.adts,.opus,.oga,.alac,.ape,.wv,.wvc,.tta,.tak,.shn,.ofr,.ofs,.dsf,.dff,.mlp,.thd,.ac3,.eac3,.ec3,.dts,.dtshd,.mka,.caf,.wma,.aiff,.aif,.aifc,.au,.snd,.voc,.ra,.rmj,.amr,.awb,.spx,.gsm,.qcp,.mpc,.mp+,.mpp,.mp2,.mp1,.mpa,.pcm,.raw,.mid,.midi,.rmi,.kar,.mod,.s3m,.xm,.it,.mtm,.669,.med,.nsf,.sid,.spc,.vgm,.vgz,.psf,.adx,.m3u,.xspf,.pls,.asx,.wpl,.b4s,.smil,.cue,video/*,audio/*"
       multiple
       hidden
     >
     <input
       id="file-subtitle-input"
       type="file"
-      accept=".vtt,.srt,.ass,.ssa,.sbv,.ttml,.dfxp,.xml,.sub,.lrc,.smi,.sami,.stl,.rt,.jss,.scc,.txt,text/vtt,text/plain,application/ttml+xml,application/xml"
+      accept=".vtt,.srt,.ass,.ssa,.sbv,.ttml,.dfxp,.xml,.sub,.lrc,.smi,.sami,.stl,.rt,.jss,.scc,.txt,.usf,.pjs,.aqt,.vplayer,.cap,text/vtt,text/plain,application/ttml+xml,application/xml"
       hidden
     >
   </header>
@@ -196,7 +196,13 @@
       >
         <video id="video-el" class="video-el" playsinline webkit-playsinline x-webkit-airplay="allow" preload="metadata" crossorigin="anonymous"></video>
 
-        <!-- Оверлей аудіорежиму (для .mp3, .flac, .wav, .m4a, .ogg, .opus) -->
+        <!-- Полотно для браузерного ретро-відео (Autodesk FLI/FLC 1989) -->
+        <div id="retro-canvas-wrap" class="retro-canvas-wrap" hidden aria-hidden="true">
+          <canvas id="retro-canvas" class="retro-canvas"></canvas>
+          <span id="retro-canvas-badge" class="retro-era-badge retro-canvas-badge" hidden></span>
+        </div>
+
+        <!-- Оверлей аудіорежиму (сучасні + ретро 1983–2027: MP3, FLAC, AIFF, AU, VOC, MIDI/KAR) -->
         <div id="audio-stage-cover" class="audio-stage-cover" hidden aria-hidden="true">
           <div class="audio-cover-card">
             <svg class="audio-cover-logo" width="52" height="52" viewBox="0 0 32 32" aria-hidden="true">
@@ -205,6 +211,7 @@
               <circle cx="24" cy="9" r="3" fill="#F0B94D"/>
             </svg>
             <p id="audio-cover-title" class="audio-cover-title"></p>
+            <span id="audio-cover-badge" class="retro-era-badge" hidden></span>
             <div class="audio-wave" aria-hidden="true">
               <span></span><span></span><span></span><span></span><span></span>
             </div>
@@ -1220,28 +1227,28 @@
 
       <div class="formats-summary-grid" aria-label="Зведення підтримуваних форматів">
         <div class="formats-summary-card">
-          <strong class="formats-summary-val">40+ відео</strong>
-          <span class="formats-summary-sub">MP4, MKV, WebM, MOV, AVI, WMV, VOB, MXF</span>
+          <strong class="formats-summary-val">75+ відео</strong>
+          <span class="formats-summary-sub">MP4, MKV, WebM, AVI, FLI/FLC, WMV, MXF</span>
         </div>
         <div class="formats-summary-card">
-          <strong class="formats-summary-val">25+ аудіо</strong>
-          <span class="formats-summary-sub">MP3, FLAC, WAV, Opus, AAC, WMA, AC3, DTS</span>
+          <strong class="formats-summary-val">55+ аудіо &amp; MIDI</strong>
+          <span class="formats-summary-sub">MP3, FLAC, AIFF, Sun AU, VOC, MIDI/KAR</span>
         </div>
         <div class="formats-summary-card">
           <strong class="formats-summary-val">4 потокові протоколи</strong>
           <span class="formats-summary-sub">HLS, MPEG-DASH, FLV, MPEG-TS</span>
         </div>
         <div class="formats-summary-card">
-          <strong class="formats-summary-val">14 форматів субтитрів</strong>
-          <span class="formats-summary-sub">VTT, SRT, ASS, SBV, TTML, LRC, SAMI, STL, SCC</span>
+          <strong class="formats-summary-val">18 форматів субтитрів</strong>
+          <span class="formats-summary-sub">VTT, SRT, ASS, TTML, LRC, USF, PJS, AQT, SCC</span>
         </div>
         <div class="formats-summary-card">
-          <strong class="formats-summary-val">5 форматів плейлистів</strong>
-          <span class="formats-summary-sub">M3U/M3U8, XSPF, PLS, ASX, WPL + CUE</span>
+          <strong class="formats-summary-val">7 форматів плейлистів</strong>
+          <span class="formats-summary-sub">M3U, XSPF, PLS, ASX, WPL, B4S, SMIL + CUE</span>
         </div>
         <div class="formats-summary-card">
-          <strong class="formats-summary-val">On-the-fly FFmpeg на ПК</strong>
-          <span class="formats-summary-sub">Автоматичне транскодування рідкісних кодеків</span>
+          <strong class="formats-summary-val">1983–2027 Офлайн</strong>
+          <span class="formats-summary-sub">150+ форматів: браузерні декодери + ПК FFmpeg</span>
         </div>
       </div>
 
@@ -1264,7 +1271,7 @@
 
     <div class="dialog-footer">
       <p class="shortcuts-footer-note">
-        Субтитри (14 форматів, 7 кодувань: UTF-8, UTF-16, Windows-1251, KOI8-U, ISO-8859-5, IBM866) та плейлисти (5 форматів + CUE) обробляються локально.
+        150+ форматів (1983–2027): AIFF/AU/VOC/MIDI-KAR/FLI-FLC у браузері, 18 форматів субтитрів (7 кодувань) та 7 плейлистів + CUE.
       </p>
       <button id="btn-ok-formats" class="btn-primary" type="button">Закрити</button>
     </div>

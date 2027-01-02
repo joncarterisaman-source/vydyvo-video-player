@@ -426,7 +426,7 @@ export function createRenderer(dom) {
       dom.videoStats.replaceChildren(statsFrag);
     },
 
-    renderAudioMode(active, title = '') {
+    renderAudioMode(active, title = '', badge = '') {
       if (dom.playerStage) {
         dom.playerStage.dataset.audio = String(Boolean(active));
       }
@@ -435,6 +435,26 @@ export function createRenderer(dom) {
       }
       if (dom.audioCoverTitle) {
         dom.audioCoverTitle.textContent = title || '';
+      }
+      if (dom.audioCoverBadge) {
+        const cleanBadge = active && badge ? String(badge) : '';
+        dom.audioCoverBadge.textContent = cleanBadge;
+        dom.audioCoverBadge.hidden = !cleanBadge;
+      }
+    },
+
+    renderRetroVideoMode(active, { width = 0, height = 0, badge = '' } = {}) {
+      if (dom.retroCanvasWrap) {
+        dom.retroCanvasWrap.hidden = !active;
+      }
+      if (dom.retroCanvas && active && width > 0 && height > 0) {
+        if (dom.retroCanvas.width !== width) dom.retroCanvas.width = width;
+        if (dom.retroCanvas.height !== height) dom.retroCanvas.height = height;
+      }
+      if (dom.retroCanvasBadge) {
+        const cleanBadge = active && badge ? String(badge) : '';
+        dom.retroCanvasBadge.textContent = cleanBadge;
+        dom.retroCanvasBadge.hidden = !cleanBadge;
       }
     },
 

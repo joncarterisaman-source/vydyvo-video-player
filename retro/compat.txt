@@ -1,0 +1,75 @@
+========================================================================
+ВИДИВО v1.6.0 — УСІ ПЛАТФОРМИ Й ФОРМАТИ ВСІХ ЧАСІВ (1983–2027)
+Текстовий каталог для терміналів 1980-х / telnet / curl / gopher / Lynx
+========================================================================
+
+1. РЕЖИМИ ВЕБ-ІНТЕРФЕЙСУ
+------------------------
+  /                 Сучасна версія PWA (HTML5 / ES2022 / WebAudio / Canvas / Gamepad)
+                    Браузери 2018–2027, iPhone 11+, iPad, Android, Desktop, Smart TV, XR
+  /legacy/          Класична версія (чистий ES5, без CSS Grid/Fetch)
+                    Windows XP/7/8, IE 9–11, Safari 5–11, iOS 6–14, Android 4, KaiOS, PS3/Wii U
+  /retro/           Ретро-версія (HTML 3.2/4.01, 0 JavaScript, 0 CSS, M3U/PLS)
+                    Lynx, Links, w3m, Netscape 3–4, IE 4–8, Mosaic, Amiga, Classic Mac, DOS Arachne
+  /retro/compat.txt Цей текстовий каталог (curl / telnet / gopher / VT100)
+
+2. УНІВЕРСАЛЬНІ ПЛАТФОРМИ ТА МОСТИ (40+ ПЛАТФОРМ)
+-------------------------------------------------
+  * 39 Go-бінарників (CGO_ENABLED=0):
+      Windows (amd64, arm64, 386)
+      macOS (Apple Silicon arm64, Intel amd64)
+      Linux (amd64, arm64, 386, armv7, armv6, riscv64, ppc64le, ppc64,
+             s390x, mips, mipsle, mips64, mips64le, loong64)
+      BSD (FreeBSD x5, OpenBSD x4, NetBSD x4, DragonFly BSD)
+      Enterprise/Classic Unix (Oracle Solaris, Illumos, IBM AIX)
+      Plan 9 from Bell Labs (amd64, 386, arm)
+  * ANSI TUI термінальний плеєр:    vydyvo --tui <file>
+  * LAN-роздача для старих машин:   vydyvo --lan --port 41731
+  * POSIX CLI (/bin/sh):            platforms/posix-cli/vydyvo.sh
+  * WebAssembly / WASI (wasip1):    platforms/wasi/dist/vydyvo-wasi.wasm
+  * Python 3 Universal (0 pip):     platforms/python-universal/vydyvo_server.py
+  * MS-DOS / FreeDOS / Win9x / XP:  platforms/vintage-dos-win9x/VYDYVO.BAT
+                                    platforms/vintage-dos-win9x/vydyvo-win9x-xp.hta
+  * Haiku OS / BeOS:                platforms/vintage-unix-retro/vydyvo-haiku.sh
+  * Smart TV:                       Samsung Tizen (.wgt), LG webOS (.zip/.ipk), Android TV / Fire TV
+  * Консолі та XR:                  Xbox, PlayStation, Nintendo Switch, Steam Deck, Quest, Vision Pro
+  * Docker / NAS:                   Dockerfile, docker-compose.yml (Synology, TrueNAS, Proxmox)
+
+3. ПРЯМІ ШЛЯХИ ДО ВБУДОВАНИХ МЕДІАФАЙЛІВ І ПЛЕЙЛИСТІВ
+-----------------------------------------------------
+  Плейлисти:
+    /retro/stream.m3u
+    /retro/stream.pls
+    /media/sample-playlist.m3u
+    /media/sample-playlist.xspf
+
+  Відео та потоки:
+    /media/carpathians-dawn.mp4
+    /media/carpathians-dawn.webm
+    /media/kyiv-evening.mp4
+    /media/kyiv-evening.webm
+    /media/steppe-horizons.mp4
+    /media/steppe-horizons.webm
+    /media/sample-carpathians.ts
+    /media/sample-carpathians.flv
+    /media/hls/carpathians.m3u8
+    /media/dash/carpathians.mpd
+
+  Аудіо та субтитри:
+    /media/sample-ambient.mp3
+    /media/sample-lyrics.lrc
+    /media/carpathians-dawn.uk.vtt
+    /media/kyiv-evening.uk.vtt
+    /media/steppe-horizons.uk.vtt
+    /media/sample-subtitles.srt
+    /media/sample-cp1251.srt
+    /media/sample-subtitles.ass
+    /media/sample-subtitles.ttml
+    /media/sample-microdvd.sub
+
+4. ПРИКЛАДИ CURL / TELNET / WGET
+--------------------------------
+  curl http://127.0.0.1:41731/retro/compat.txt
+  curl -r 0-1023 -I http://127.0.0.1:41731/media/carpathians-dawn.mp4
+  wget http://127.0.0.1:41731/retro/stream.m3u
+========================================================================

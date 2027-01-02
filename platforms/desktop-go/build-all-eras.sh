@@ -106,7 +106,7 @@ TOTAL="${#TARGETS[@]}"
 PASSED=0
 FAILED=0
 
-echo "=== Видиво v1.5.0: Крос-компіляція ${TOTAL} цілей (${MODE}) ==="
+echo "=== Видиво v1.6.0: Крос-компіляція ${TOTAL} цілей (${MODE}) ==="
 cd "${SCRIPT_DIR}"
 
 for entry in "${TARGETS[@]}"; do

@@ -1,6 +1,6 @@
 /**
- * Безпечний парсер плейлистів (5 форматів: M3U/M3U8, XSPF, PLS, ASX, WPL)
- * та CUE-розділів (.cue) для відеоплеєра «Видиво» (v1.4.0).
+ * Безпечний парсер плейлистів (7 форматів: M3U/M3U8, XSPF, PLS, ASX, WPL, B4S, SMIL)
+ * та CUE-розділів (.cue) для відеоплеєра «Видиво» (v1.6.0).
  * 0 innerHTML: усі назви очищаються від тегів розмітки, а посилання проходять сувору валідацію.
  */
 
@@ -442,4 +442,101 @@ export function parseCueSheet(text) {
   pushTrack();
   rawTracks.sort((a, b) => a.time - b.time);
   return rawTracks;
+}
+
+/**
+ * Парсить плейлист Winamp 3 XML (.b4s — `<entry Playstring="..."><Name>...</Name><Length>...</Length></entry>`).
+ * @param {string} text
+ * @returns {Array<{ title: string, url: string, duration: number | null }>}
+ */
+export function parseB4sPlaylist(text) {
+  if (typeof text !== 'string') return [];
+
+  const withoutComments = stripBom(text).replace(/<!--[\s\S]*?-->/g, '');
+  const entryRegex = /<entry\b([^>]*)>([\s\S]*?)<\/entry>/gi;
+  const items = [];
+
+  let match;
+  while ((match = entryRegex.exec(withoutComments)) !== null) {
+    const attrs = match[1];
+    const body = match[2];
+
+    const psMatch = /\bPlaystring\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(attrs);
+    if (!psMatch) continue;
+
+    const rawUrl = decodeXmlEntities(psMatch[1] ?? psMatch[2] ?? '').trim();
+    const safeUrl = validatePlaylistUrl(rawUrl);
+    if (!safeUrl) continue;
+
+    const nameMatch = /<Name\b[^>]*>([\s\S]*?)<\/Name>/i.exec(body);
+    const title = nameMatch ? sanitizeTrackTitle(cleanXmlText(nameMatch[1])) : '';
+
+    const lenMatch = /<Length\b[^>]*>([\s\S]*?)<\/Length>/i.exec(body);
+    let duration = null;
+    if (lenMatch) {
+      const ms = Number(cleanXmlText(lenMatch[1]));
+      if (Number.isFinite(ms) && ms > 0) {
+        duration = ms / 1000;
+      }
+    }
+
+    items.push({
+      title: title || derivePlaylistTrackTitle(safeUrl),
+      url: safeUrl,
+      duration,
+    });
+  }
+
+  return items;
+}
+
+/**
+ * Парсить SMIL-плейлисти RealPlayer / QuickTime (.smil — `<video|audio|ref|media src="..." title="..." dur="..."/>`).
+ * @param {string} text
+ * @returns {Array<{ title: string, url: string, duration: number | null }>}
+ */
+export function parseSmilPlaylist(text) {
+  if (typeof text !== 'string') return [];
+
+  const withoutComments = stripBom(text).replace(/<!--[\s\S]*?-->/g, '');
+  const tagRegex = /<(?:video|audio|ref|media)\b([^>]*?)\/?>/gi;
+  const items = [];
+
+  const getAttr = (attrs, name) => {
+    const m = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i').exec(attrs);
+    return m ? decodeXmlEntities(m[1] ?? m[2] ?? '').trim() : '';
+  };
+
+  let match;
+  while ((match = tagRegex.exec(withoutComments)) !== null) {
+    const attrs = match[1];
+    const rawSrc = getAttr(attrs, 'src');
+    const safeUrl = validatePlaylistUrl(rawSrc);
+    if (!safeUrl) continue;
+
+    const rawTitle = getAttr(attrs, 'title') || getAttr(attrs, 'alt');
+    const title = sanitizeTrackTitle(rawTitle);
+
+    let duration = null;
+    const rawDur = getAttr(attrs, 'dur');
+    if (rawDur) {
+      const durMatch = /^(\d+(?:\.\d+)?)(ms|s|min|m|h)?$/i.exec(rawDur);
+      if (durMatch) {
+        const val = Number(durMatch[1]);
+        const unit = (durMatch[2] || 's').toLowerCase();
+        if (Number.isFinite(val) && val > 0) {
+          duration =
+            unit === 'ms' ? val / 1000 : unit === 'm' || unit === 'min' ? val * 60 : unit === 'h' ? val * 3600 : val;
+        }
+      }
+    }
+
+    items.push({
+      title: title || derivePlaylistTrackTitle(safeUrl),
+      url: safeUrl,
+      duration,
+    });
+  }
+
+  return items;
 }
