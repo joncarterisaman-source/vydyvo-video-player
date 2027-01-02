@@ -688,14 +688,25 @@ class LocalMediaServer(
             lower.endsWith(".3gp") -> "video/3gpp"
             lower.endsWith(".avi") -> "video/x-msvideo"
             lower.endsWith(".m3u8") -> "application/vnd.apple.mpegurl"
+            lower.endsWith(".mpd") -> "application/dash+xml"
+            lower.endsWith(".m4s") -> "video/iso.segment"
+            lower.endsWith(".flv") -> "video/x-flv"
             lower.endsWith(".ts") || lower.endsWith(".m2ts") -> "video/mp2t"
+            lower.endsWith(".m3u") -> "audio/x-mpegurl"
+            lower.endsWith(".xspf") -> "application/xspf+xml"
             lower.endsWith(".mp3") -> "audio/mpeg"
             lower.endsWith(".flac") -> "audio/flac"
             lower.endsWith(".wav") -> "audio/wav"
             lower.endsWith(".m4a") -> "audio/mp4"
             lower.endsWith(".opus") -> "audio/opus"
             lower.endsWith(".vtt") -> "text/vtt; charset=utf-8"
-            lower.endsWith(".srt") || lower.endsWith(".ass") || lower.endsWith(".ssa") || lower.endsWith(".sbv") -> "text/plain; charset=utf-8"
+            lower.endsWith(".ttml") || lower.endsWith(".dfxp") -> "application/ttml+xml; charset=utf-8"
+            lower.endsWith(".srt") ||
+                lower.endsWith(".ass") ||
+                lower.endsWith(".ssa") ||
+                lower.endsWith(".sbv") ||
+                lower.endsWith(".lrc") ||
+                lower.endsWith(".sub") -> "text/plain; charset=utf-8"
             lower.endsWith(".jpg") || lower.endsWith(".jpeg") -> "image/jpeg"
             lower.endsWith(".png") -> "image/png"
             lower.endsWith(".svg") -> "image/svg+xml"

@@ -1,7 +1,7 @@
 {
   "name": "vydyvo-desktop",
-  "version": "1.2.0",
-  "description": "Видиво — український десктопний відеоплеєр (Linux та Windows)",
+  "version": "1.3.0",
+  "description": "Видиво — український десктопний відеоплеєр (Linux, Windows та macOS)",
   "main": "main.js",
   "author": "Видиво",
   "license": "MIT",
@@ -10,7 +10,8 @@
     "start": "npm run sync && electron .",
     "build:linux": "npm run sync && electron-builder --linux",
     "build:win": "npm run sync && electron-builder --win",
-    "build:all": "npm run sync && electron-builder --linux --win"
+    "build:mac": "npm run sync && electron-builder --mac",
+    "build:all": "npm run sync && electron-builder --linux --win --mac"
   },
   "devDependencies": {
     "electron": "^35.0.0",
@@ -53,7 +54,13 @@
         "video/x-matroska",
         "video/quicktime",
         "video/mp2t",
+        "video/x-flv",
+        "video/iso.segment",
         "application/vnd.apple.mpegurl",
+        "application/dash+xml",
+        "audio/x-mpegurl",
+        "application/xspf+xml",
+        "application/ttml+xml",
         "audio/mpeg",
         "audio/flac",
         "audio/wav",
@@ -67,6 +74,38 @@
         "Comment": "Український відеоплеєр із субтитрами, розділами та закладками",
         "StartupWMClass": "vydyvo"
       }
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": ["arm64", "x64"]
+        },
+        {
+          "target": "zip",
+          "arch": ["arm64", "x64"]
+        }
+      ],
+      "icon": "../../icons/icon-512.png",
+      "category": "public.app-category.video",
+      "artifactName": "Vydyvo-${version}-macos-${arch}.${ext}",
+      "fileAssociations": [
+        {
+          "ext": ["mp4", "webm", "ogg", "ogv", "mkv", "mov", "m4v", "m3u8", "mpd", "m4s", "flv", "ts", "m3u", "xspf"],
+          "name": "Відео, потік або плейлист",
+          "role": "Viewer"
+        },
+        {
+          "ext": ["mp3", "flac", "wav", "m4a", "opus"],
+          "name": "Аудіофайл",
+          "role": "Viewer"
+        },
+        {
+          "ext": ["vtt", "srt", "ass", "ssa", "sbv", "ttml", "dfxp", "lrc", "sub"],
+          "name": "Субтитри або тексти LRC",
+          "role": "Viewer"
+        }
+      ]
     },
     "win": {
       "target": [
@@ -82,14 +121,19 @@
       "icon": "../../icons/vydyvo.ico",
       "fileAssociations": [
         {
-          "ext": ["mp4", "webm", "ogg", "ogv", "mkv", "mov", "m4v", "m3u8", "ts"],
-          "name": "Відеофайл або потік HLS",
+          "ext": ["mp4", "webm", "ogg", "ogv", "mkv", "mov", "m4v", "m3u8", "mpd", "m4s", "flv", "ts", "m3u", "xspf"],
+          "name": "Відеофайл, потік HLS/DASH або плейлист",
           "description": "Відкрити у відеоплеєрі «Видиво»"
         },
         {
           "ext": ["mp3", "flac", "wav", "m4a", "opus"],
           "name": "Аудіофайл",
           "description": "Відтворити в аудіорежимі «Видиво»"
+        },
+        {
+          "ext": ["vtt", "srt", "ass", "ssa", "sbv", "ttml", "dfxp", "lrc", "sub"],
+          "name": "Субтитри або тексти LRC",
+          "description": "Відкрити субтитри у «Видиво»"
         }
       ]
     },

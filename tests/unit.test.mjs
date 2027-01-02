@@ -12,8 +12,11 @@ import {
 } from '../src/utils/time.js';
 import {
   convertAssToVtt,
+  convertLrcToVtt,
+  convertMicroDvdToVtt,
   convertSbvToVtt,
   convertSrtToVtt,
+  convertTtmlToVtt,
   decodeSubtitleBytes,
   getOffsetActiveCues,
   normalizeVtt,
@@ -21,6 +24,7 @@ import {
   sanitizeCueText,
   stripBom,
 } from '../src/utils/subtitles.js';
+import { parseM3uPlaylist, parseXspfPlaylist } from '../src/utils/playlists.js';
 import { deriveTitleFromUrl, validateVideoUrl } from '../src/utils/url-validator.js';
 import { createStorage } from '../src/utils/storage.js';
 import {
@@ -35,7 +39,10 @@ import {
 } from '../src/state/store.js';
 import {
   classifyShortcutEvent,
+  isDashSource,
+  isFlvSource,
   isHlsSource,
+  isMpegTsSource,
   resolvePlayableSource,
 } from '../src/player/controller.js';
 
@@ -653,4 +660,191 @@ test('controller.js + subtitles.js + store.js (v1.2.0): isHlsSource, subtitleOff
   const updatedBm = store.updateBookmarkNote('builtin-carpathians', addedBm.bookmark.id, 'Оновлена нотатка');
   assert.equal(updatedBm.note, 'Оновлена нотатка');
   assert.equal(store.getBookmarks('builtin-carpathians')[0].note, 'Оновлена нотатка');
+});
+
+// === v1.3.0: TTML/DFXP, LRC, MicroDVD (.sub), KOI8-U, M3U, XSPF, DASH/FLV/MPEG-TS ===
+test('subtitles.js (v1.3.0): convertTtmlToVtt, convertLrcToVtt, convertMicroDvdToVtt та KOI8-U декодер', () => {
+  // 1. TTML / DFXP (реальний media/sample-subtitles.ttml + вкладені теги, <br/>, dur, offset-time)
+  const ttmlPath = resolve(process.cwd(), 'media/sample-subtitles.ttml');
+  const ttmlText = readFileSync(ttmlPath, 'utf8');
+  const parsedTtml = parseSubtitleFileContent(ttmlText, 'sample-subtitles.ttml');
+  assert.equal(parsedTtml.format, 'ttml');
+  assert.ok(parsedTtml.vttContent.startsWith('WEBVTT\n\n'));
+  assert.ok(parsedTtml.vttContent.includes('00:00:00.500 --> 00:00:05.500\nПідтримка стандарту TTML / DFXP у плеєрі «Видиво».'));
+  assert.ok(parsedTtml.vttContent.includes('00:00:06.000 --> 00:00:12.000\nТелевізійні та стримінгові XML-субтитри українською.'));
+
+  const ttmlEdge = convertTtmlToVtt(
+    '<tt><body><div>' +
+      '<p begin="1.5s" dur="2.5s"><span>Привіт</span><br/><b>Карпати &amp; Київ</b></p>' +
+      '<p begin="00:00:10.000" end="00:00:05.000">Перевернутий інтервал</p>' +
+      '</div></body></tt>',
+  );
+  assert.ok(ttmlEdge.includes('00:00:01.500 --> 00:00:04.000\nПривіт\nКарпати & Київ'));
+  assert.ok(!ttmlEdge.includes('Перевернутий інтервал'));
+  assert.ok(!ttmlEdge.includes('<span>'));
+  assert.throws(() => convertTtmlToVtt('<tt><body></body></tt>'));
+
+  // 2. LRC (реальний media/sample-lyrics.lrc + кілька таймкодів + останній рядок +4 с)
+  const lrcPath = resolve(process.cwd(), 'media/sample-lyrics.lrc');
+  const lrcText = readFileSync(lrcPath, 'utf8');
+  const parsedLrc = parseSubtitleFileContent(lrcText, 'sample-lyrics.lrc');
+  assert.equal(parsedLrc.format, 'lrc');
+  assert.ok(parsedLrc.vttContent.startsWith('WEBVTT\n\n'));
+  assert.ok(parsedLrc.vttContent.includes('00:00:00.500 --> 00:00:04.000\nТихий ранок прокидається над горами'));
+  assert.ok(parsedLrc.vttContent.includes('00:00:04.000 --> 00:00:08.000\nСинхронний текст LRC у відеоплеєрі «Видиво»'));
+
+  const lrcMulti = convertLrcToVtt('[00:01.00][00:10.00]Приспів!\n[00:04.50]Куплет\n[00:07.00]');
+  assert.ok(lrcMulti.includes('00:00:01.000 --> 00:00:04.500\nПриспів!'));
+  assert.ok(lrcMulti.includes('00:00:04.500 --> 00:00:07.000\nКуплет'));
+  assert.ok(lrcMulti.includes('00:00:10.000 --> 00:00:14.000\nПриспів!'));
+  assert.throws(() => convertLrcToVtt('[ti:Лише метадані]'));
+
+  // 3. MicroDVD (.sub) — реальний media/sample-microdvd.sub + кастомний fps + заголовок {1}{1}25
+  const subPath = resolve(process.cwd(), 'media/sample-microdvd.sub');
+  const subText = readFileSync(subPath, 'utf8');
+  const parsedSub = parseSubtitleFileContent(subText, 'sample-microdvd.sub');
+  assert.equal(parsedSub.format, 'sub');
+  assert.ok(parsedSub.vttContent.startsWith('WEBVTT\n\n'));
+  assert.ok(parsedSub.vttContent.includes('00:00:00.480 --> 00:00:05.400\nПеревірка MicroDVD (.sub) у плеєрі «Видиво»\nПідтримка класичних субтитрів'));
+  assert.ok(parsedSub.vttContent.includes('00:00:06.000 --> 00:00:12.000\nАвтоматичний перерахунок кадрів у таймкоди WebVTT'));
+
+  const subEdge = convertMicroDvdToVtt('{1}{1}25\n{50}{25}Поганий\n{25}{75}{y:i}Рядок 1|Рядок 2', 30);
+  assert.ok(!subEdge.includes('Поганий'));
+  assert.ok(subEdge.includes('00:00:01.000 --> 00:00:03.000\nРядок 1\nРядок 2'));
+  assert.throws(() => convertMicroDvdToVtt('Невалідний текст без кадрів'));
+
+  // 4. Автовизначення KOI8-U (український рядок «привіт український плеєр видиво» у байтах KOI8-U)
+  // У KOI8-U: п=0xD0 р=0xD2 и=0xC9 в=0xD7 і=0xA6 т=0xD4 у=0xD5 к=0xCB а=0xC1 ї=0xA7 н=0xCE с=0xD3 ь=0xD8 й=0xCA л=0xCC е=0xC5 є=0xA4 д=0xC4 о=0xCF
+  const koi8uBytes = new Uint8Array([
+    0xd0, 0xd2, 0xc9, 0xd7, 0xa6, 0xd4, 0x20, // привіт
+    0xd5, 0xcb, 0xd2, 0xc1, 0xa7, 0xce, 0xd3, 0xd8, 0xcb, 0xc9, 0xca, 0x20, // український
+    0xd0, 0xcc, 0xc5, 0xa4, 0xd2, 0x20, // плеєр
+    0xd7, 0xc9, 0xc4, 0xc9, 0xd7, 0xcf, // видиво
+  ]);
+  const decodedKoi8u = decodeSubtitleBytes(koi8uBytes);
+  assert.equal(decodedKoi8u, 'привіт український плеєр видиво');
+});
+
+test('playlists.js (v1.3.0): parseM3uPlaylist та parseXspfPlaylist (реальні файли, XSS-захист, фільтрація небезпечних URL)', () => {
+  // 1. Реальний media/sample-playlist.m3u
+  const m3uPath = resolve(process.cwd(), 'media/sample-playlist.m3u');
+  const m3uText = readFileSync(m3uPath, 'utf8');
+  const m3uItems = parseM3uPlaylist(m3uText);
+  assert.equal(m3uItems.length, 2);
+  assert.deepEqual(m3uItems[0], {
+    title: 'Карпати (HLS потік)',
+    url: 'http://127.0.0.1:4173/media/hls/carpathians.m3u8',
+    duration: 18,
+  });
+  assert.deepEqual(m3uItems[1], {
+    title: 'Вечірній Київ (MP4)',
+    url: 'http://127.0.0.1:4173/media/kyiv-evening.mp4',
+    duration: 16,
+  });
+
+  // Фільтрація небезпечних схем + санітизація тегів + безпечні відносні шляхи
+  const dirtyM3u = [
+    '#EXTM3U',
+    '#EXTINF:-1 tvg-logo="x",<script>alert(1)</script>Безпечний канал',
+    'https://example.com/live/channel.m3u8',
+    '#EXTINF:12,Атака JS',
+    'javascript:alert(1)',
+    '#EXTINF:12,Атака File',
+    'file:///etc/passwd',
+    '#EXTINF:12,Атака Data',
+    'data:text/html,<script>alert(1)</script>',
+    '#EXTINF:10,Відносний файл',
+    'media/steppe-horizons.mp4',
+  ].join('\n');
+  const parsedDirtyM3u = parseM3uPlaylist(dirtyM3u);
+  assert.equal(parsedDirtyM3u.length, 2);
+  assert.equal(parsedDirtyM3u[0].title, 'alert(1)Безпечний канал');
+  assert.ok(!parsedDirtyM3u[0].title.includes('<script'));
+  assert.equal(parsedDirtyM3u[0].url, 'https://example.com/live/channel.m3u8');
+  assert.equal(parsedDirtyM3u[0].duration, null);
+  assert.equal(parsedDirtyM3u[1].url, 'media/steppe-horizons.mp4');
+
+  // 2. Реальний media/sample-playlist.xspf
+  const xspfPath = resolve(process.cwd(), 'media/sample-playlist.xspf');
+  const xspfText = readFileSync(xspfPath, 'utf8');
+  const xspfItems = parseXspfPlaylist(xspfText);
+  assert.equal(xspfItems.length, 1);
+  assert.deepEqual(xspfItems[0], {
+    title: 'Степові обрії (XSPF)',
+    url: 'http://127.0.0.1:4173/media/steppe-horizons.mp4',
+    duration: null,
+  });
+
+  // XSPF із XSS, XML entities, CDATA, тривалістю та небезпечним location
+  const dirtyXspf = `<?xml version="1.0" encoding="UTF-8"?>
+  <playlist version="1" xmlns="http://xspf.org/ns/0/">
+    <trackList>
+      <track>
+        <title><![CDATA[<b>Карпати &amp; Дніпро</b>]]></title>
+        <location>https://example.com/dash/carpathians.mpd</location>
+        <duration>18000</duration>
+      </track>
+      <track>
+        <title>XSS</title>
+        <location>javascript:alert(1)</location>
+      </track>
+      <track>
+        <title>Локальний витік</title>
+        <location>file:///etc/shadow</location>
+      </track>
+    </trackList>
+  </playlist>`;
+  const parsedDirtyXspf = parseXspfPlaylist(dirtyXspf);
+  assert.equal(parsedDirtyXspf.length, 1);
+  assert.equal(parsedDirtyXspf[0].title, 'Карпати & Дніпро');
+  assert.equal(parsedDirtyXspf[0].url, 'https://example.com/dash/carpathians.mpd');
+  assert.equal(parsedDirtyXspf[0].duration, 18);
+});
+
+test('controller.js + store.js (v1.3.0): isDashSource, isFlvSource, isMpegTsSource, detectMediaFormat та addImportedPlaylist', () => {
+  // isDashSource
+  assert.equal(isDashSource('media/dash/carpathians.mpd'), true);
+  assert.equal(isDashSource('https://cdn.example.com/stream/manifest.MPD?token=1#t=5'), true);
+  assert.equal(isDashSource('https://example.com/video.mp4?next=stream.mpd'), false);
+  assert.equal(isDashSource(''), false);
+  assert.equal(isDashSource(null), false);
+
+  // isFlvSource
+  assert.equal(isFlvSource('media/sample-carpathians.flv'), true);
+  assert.equal(isFlvSource('https://cdn.example.com/live/video.FLV?k=v'), true);
+  assert.equal(isFlvSource('media/carpathians-dawn.mp4'), false);
+  assert.equal(isFlvSource(undefined), false);
+
+  // isMpegTsSource
+  assert.equal(isMpegTsSource('media/sample-carpathians.ts'), true);
+  assert.equal(isMpegTsSource('https://cdn.example.com/broadcast/channel.M2TS?auth=1'), true);
+  assert.equal(isMpegTsSource('media/carpathians-dawn.mp4'), false);
+  assert.equal(isMpegTsSource('media/hls/carpathians.m3u8'), false);
+
+  // detectMediaFormat для DASH, FLV, TS
+  assert.equal(detectMediaFormat({ src: 'media/dash/carpathians.mpd' }), 'DASH');
+  assert.equal(detectMediaFormat({ src: 'media/sample-carpathians.flv' }), 'FLV');
+  assert.equal(detectMediaFormat({ src: 'media/sample-carpathians.ts' }), 'TS');
+  assert.equal(detectMediaFormat({ fileName: 'movie.m2ts', src: 'blob:http://localhost/3' }), 'TS');
+
+  // store.addImportedPlaylist
+  const memMap = new Map();
+  const storage = createStorage({
+    getItem: (k) => (memMap.has(k) ? memMap.get(k) : null),
+    setItem: (k, v) => memMap.set(k, v),
+    removeItem: (k) => memMap.delete(k),
+  });
+  const store = createStore({ storage });
+  const beforeLen = store.getState().playlist.length;
+  const imported = store.addImportedPlaylist([
+    { title: 'Канал 1', url: 'https://example.com/live.mpd', duration: 30 },
+    { title: 'Небезпечний', url: 'javascript:alert(1)', duration: null },
+    { title: 'Канал 2', url: 'media/sample-carpathians.flv', duration: 18 },
+  ]);
+  assert.equal(imported.length, 2);
+  assert.equal(store.getState().playlist.length, beforeLen + 2);
+  assert.equal(store.getCurrentVideo().id, imported[0].id);
+  assert.equal(imported[0].sourceLabel, 'Плейлист');
+  assert.equal(imported[0].sourceType, 'url');
+  assert.equal(imported[1].sourceType, 'local');
 });

@@ -98,6 +98,7 @@ function collectDom() {
     btnSetB: byId('btn-set-b'),
     btnResetAb: byId('btn-reset-ab'),
     themeSystemHint: byId('theme-system-hint'),
+    btnOpenFormats: byId('btn-open-formats'),
     btnMobilePrev: byId('btn-mobile-prev'),
     btnMobileNext: byId('btn-mobile-next'),
     volumeRangeMobile: byId('volume-range-mobile'),
@@ -142,6 +143,10 @@ function collectDom() {
     shortcutsDialog: byId('shortcuts-dialog'),
     btnCloseShortcuts: byId('btn-close-shortcuts'),
     btnOkShortcuts: byId('btn-ok-shortcuts'),
+    formatsDialog: byId('formats-dialog'),
+    btnCloseFormats: byId('btn-close-formats'),
+    btnOkFormats: byId('btn-ok-formats'),
+    formatsTableBody: byId('formats-table-body'),
   };
 }
 

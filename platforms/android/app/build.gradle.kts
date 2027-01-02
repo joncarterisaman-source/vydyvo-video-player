@@ -11,8 +11,8 @@ android {
         applicationId = "ua.vydyvo.player"
         minSdk = 24
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.3.0"
     }
 
     buildTypes {
@@ -34,8 +34,8 @@ android {
     androidResources {
         noCompress += listOf(
             "mp4", "m4v", "ogg", "jpg", "jpeg", "png",
-            "vtt", "srt", "ass", "ssa", "sbv",
-            "ts", "m3u8",
+            "vtt", "srt", "ass", "ssa", "sbv", "ttml", "dfxp", "lrc", "sub",
+            "ts", "m3u8", "mpd", "m4s", "flv", "m3u", "xspf",
             "mp3", "m4a", "flac", "wav", "opus"
         )
     }

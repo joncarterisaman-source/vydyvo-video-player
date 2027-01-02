@@ -18,19 +18,28 @@ const SUPPORTED_EXTS = new Set([
   '.mkv',
   '.m4v',
   '.m3u8',
+  '.mpd',
+  '.m4s',
+  '.flv',
   '.ts',
+  '.m3u',
+  '.xspf',
   '.ass',
   '.ssa',
   '.sbv',
   '.vtt',
   '.srt',
+  '.ttml',
+  '.dfxp',
+  '.lrc',
+  '.sub',
   '.mp3',
   '.flac',
   '.wav',
   '.m4a',
   '.opus',
 ]);
-const MEDIA_EXT_RE = /\.(mp4|webm|ogg|ogv|mov|mkv|m4v|m3u8|ts|mp3|flac|wav|m4a|opus)$/i;
+const MEDIA_EXT_RE = /\.(mp4|webm|ogg|ogv|mov|mkv|m4v|m3u8|mpd|m4s|flv|ts|m3u|xspf|mp3|flac|wav|m4a|opus)$/i;
 
 // Нативний Wayland і коректне дробове масштабування на Linux
 if (process.platform === 'linux') {
@@ -55,12 +64,21 @@ const MIME_TYPES = {
   '.ogg': 'video/ogg',
   '.ogv': 'video/ogg',
   '.m3u8': 'application/vnd.apple.mpegurl',
+  '.mpd': 'application/dash+xml',
+  '.m4s': 'video/iso.segment',
+  '.flv': 'video/x-flv',
   '.ts': 'video/mp2t',
+  '.m3u': 'audio/x-mpegurl',
+  '.xspf': 'application/xspf+xml',
   '.vtt': 'text/vtt; charset=utf-8',
   '.srt': 'text/plain; charset=utf-8',
   '.ass': 'text/plain; charset=utf-8',
   '.ssa': 'text/plain; charset=utf-8',
   '.sbv': 'text/plain; charset=utf-8',
+  '.ttml': 'application/ttml+xml; charset=utf-8',
+  '.dfxp': 'application/ttml+xml; charset=utf-8',
+  '.lrc': 'text/plain; charset=utf-8',
+  '.sub': 'text/plain; charset=utf-8',
   '.mp3': 'audio/mpeg',
   '.flac': 'audio/flac',
   '.wav': 'audio/wav',
@@ -374,12 +392,16 @@ async function showOpenVideoDialog() {
     properties: ['openFile', 'multiSelections'],
     filters: [
       {
-        name: 'Відео, HLS та аудіо',
-        extensions: ['mp4', 'webm', 'ogg', 'ogv', 'mkv', 'mov', 'm4v', 'm3u8', 'ts', 'mp3', 'flac', 'wav', 'm4a', 'opus'],
+        name: 'Відео, потоки, плейлисти та аудіо',
+        extensions: ['mp4', 'webm', 'ogg', 'ogv', 'mkv', 'mov', 'm4v', 'm3u8', 'mpd', 'm4s', 'flv', 'ts', 'm3u', 'xspf', 'mp3', 'flac', 'wav', 'm4a', 'opus'],
       },
       {
-        name: 'Відеофайли та HLS',
-        extensions: ['mp4', 'webm', 'ogg', 'ogv', 'mkv', 'mov', 'm4v', 'm3u8', 'ts'],
+        name: 'Відеофайли та потоки (HLS / DASH / FLV)',
+        extensions: ['mp4', 'webm', 'ogg', 'ogv', 'mkv', 'mov', 'm4v', 'm3u8', 'mpd', 'm4s', 'flv', 'ts'],
+      },
+      {
+        name: 'Плейлисти (M3U / XSPF)',
+        extensions: ['m3u', 'm3u8', 'xspf'],
       },
       {
         name: 'Аудіофайли',
@@ -487,7 +509,7 @@ function buildAppMenu() {
               message: 'Видиво — Український відеоплеєр',
               detail:
                 `Версія: ${app.getVersion()}\n` +
-                'Десктопний відеоплеєр із підтримкою MP4/WebM, українських субтитрів (.vtt/.srt), розділів, закладок та A–B циклу.',
+                'Десктопний відеоплеєр із підтримкою MP4/WebM/MKV, потоків HLS/DASH/FLV, плейлистів M3U/XSPF, 7 форматів субтитрів та текстів LRC.',
               buttons: ['Гаразд'],
             });
           },

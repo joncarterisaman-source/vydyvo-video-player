@@ -1,4 +1,4 @@
-name: Мультиплатформна збірка та реліз (Android, Linux, Windows, iOS/iPadOS)
+name: Мультиплатформна збірка та реліз (Android, Linux, Windows, macOS, iOS/iPadOS)
 
 on:
   push:
@@ -22,7 +22,7 @@ jobs:
       - run: npm test
 
   build-desktop-go:
-    name: Десктопні бінарники (Linux & Windows Go)
+    name: Десктопні бінарники (Linux, Windows & macOS Go)
     needs: test-web
     runs-on: ubuntu-latest
     steps:
@@ -35,7 +35,7 @@ jobs:
           go-version: '1.22'
       - name: Синхронізувати веб-асети (MP4 + WebM)
         run: node scripts/sync-web-assets.mjs platforms/desktop-go/web
-      - name: Скомпілювати Linux і Windows бінарники
+      - name: Скомпілювати Linux, Windows і macOS бінарники
         working-directory: platforms/desktop-go
         run: |
           mkdir -p ../../release-artifacts
@@ -43,6 +43,8 @@ jobs:
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags "-s -w" -o ../../release-artifacts/vydyvo-linux-arm64 .
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags "-H=windowsgui -s -w" -o ../../release-artifacts/vydyvo-windows-amd64.exe .
           CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -ldflags "-H=windowsgui -s -w" -o ../../release-artifacts/vydyvo-windows-arm64.exe .
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -ldflags "-s -w" -o ../../release-artifacts/vydyvo-macos-arm64 .
+          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -ldflags "-s -w" -o ../../release-artifacts/vydyvo-macos-amd64 .
           chmod +x ../../release-artifacts/vydyvo-linux-amd64
           ../../release-artifacts/vydyvo-linux-amd64 --headless-check
       - uses: actions/upload-artifact@v4
@@ -184,6 +186,6 @@ jobs:
       - name: Опублікувати артефакти у реліз
         uses: softprops/action-gh-release@v2
         with:
-          name: "Видиво ${{ github.ref_name }} — Український відеоплеєр (Android, Windows, Linux, iPhone 11 & iPad)"
+          name: "Видиво ${{ github.ref_name }} — Український відеоплеєр (Android, Windows, Linux, macOS, iPhone 11 & iPad)"
           generate_release_notes: true
           files: all-artifacts/*

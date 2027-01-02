@@ -132,7 +132,7 @@ export const DEFAULT_SETTINGS = {
 const AUDIO_EXT_RE = /\.(mp3|wav|flac|m4a|opus)$/i;
 
 /**
- * Визначає читабельний бейдж формату медіафайлу/потоку (HLS, MP4, WebM, MKV, Аудіо тощо).
+ * Визначає читабельний бейдж формату медіафайлу/потоку (HLS, DASH, FLV, TS, MP4, WebM, MKV, Аудіо тощо).
  * @param {{ src?: string, fileName?: string, isAudio?: boolean, mimeType?: string } | null} media
  * @returns {string}
  */
@@ -144,6 +144,9 @@ export function detectMediaFormat(media) {
     .map((v) => String(v).split(/[?#]/)[0].toLowerCase());
   const has = (fn) => candidates.some(fn);
   if (has((c) => c.endsWith('.m3u8'))) return 'HLS';
+  if (has((c) => c.endsWith('.mpd'))) return 'DASH';
+  if (has((c) => c.endsWith('.flv'))) return 'FLV';
+  if (has((c) => c.endsWith('.ts') || c.endsWith('.m2ts'))) return 'TS';
   if (has((c) => AUDIO_EXT_RE.test(c)) || String(media.mimeType || '').startsWith('audio/')) return 'Аудіо';
   if (has((c) => c.endsWith('.mp4') || c.endsWith('.m4v'))) return 'MP4';
   if (has((c) => c.endsWith('.webm'))) return 'WebM';
@@ -151,7 +154,9 @@ export function detectMediaFormat(media) {
   if (has((c) => c.endsWith('.mov'))) return 'MOV';
   if (has((c) => c.endsWith('.ogv') || c.endsWith('.ogg'))) return 'OGG';
   if (has((c) => c.endsWith('.avi'))) return 'AVI';
-  if (has((c) => c.endsWith('.ts') || c.endsWith('.m2ts'))) return 'TS';
+  if (has((c) => c.endsWith('.wmv'))) return 'WMV';
+  if (has((c) => c.endsWith('.vob'))) return 'VOB';
+  if (has((c) => c.endsWith('.3gp'))) return '3GP';
   return '';
 }
 
@@ -595,6 +600,54 @@ export function createStore(options = {}) {
       state.abLoop = { a: null, b: null };
       notify('playlist-added');
       return item;
+    },
+
+    /**
+     * Додає треки, імпортовані з плейлиста M3U / XSPF, у кінець списку відтворення.
+     * @param {Array<{ title: string, url: string, duration?: number | null }>} entries
+     */
+    addImportedPlaylist(entries) {
+      if (!Array.isArray(entries) || entries.length === 0) return [];
+      const created = [];
+      for (const entry of entries) {
+        if (!entry || typeof entry.url !== 'string' || !entry.url.trim()) continue;
+        const src = entry.url.trim();
+        const isHttp = /^https?:\/\//i.test(src);
+        if (isHttp) {
+          const check = validateVideoUrl(src);
+          if (!check.valid || !check.url) continue;
+        } else if (/^(?:javascript|data|vbscript|file|blob|about|mailto|tel|ftp):/i.test(src.replace(/\s+/g, ''))) {
+          continue;
+        }
+
+        const isAudio = AUDIO_EXT_RE.test(src.split(/[?#]/)[0]);
+        const id = generateId('pl');
+        created.push({
+          id,
+          storageKey: isHttp ? `url:${src}` : `rel:${src}`,
+          hasStableStorageKey: true,
+          isAudio,
+          title: String(entry.title || 'Медіа з плейлиста').trim() || 'Медіа з плейлиста',
+          description: 'Елемент, імпортований із плейлиста M3U / XSPF.',
+          src,
+          poster: '',
+          duration: Number.isFinite(entry.duration) && entry.duration > 0 ? entry.duration : null,
+          sourceType: isHttp ? 'url' : 'local',
+          sourceLabel: 'Плейлист',
+          removable: true,
+          isObjectUrl: false,
+          chapters: [],
+          subtitles: [],
+          activeSubtitleId: null,
+        });
+      }
+
+      if (created.length === 0) return [];
+      state.playlist.push(...created);
+      state.currentVideoId = created[0].id;
+      state.abLoop = { a: null, b: null };
+      notify('playlist-added');
+      return created;
     },
 
     /**

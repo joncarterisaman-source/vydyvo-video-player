@@ -1,0 +1,5 @@
+#EXTM3U
+#EXTINF:18,Карпати (HLS потік)
+http://127.0.0.1:4173/media/hls/carpathians.m3u8
+#EXTINF:16,Вечірній Київ (MP4)
+http://127.0.0.1:4173/media/kyiv-evening.mp4

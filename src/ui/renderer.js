@@ -1216,5 +1216,38 @@ export function createRenderer(dom) {
         dom.autonextThumb.removeAttribute('src');
       }
     },
+
+    /**
+     * Безпечно рендерить таблицю живої діагностики кодеків і форматів (0 innerHTML).
+     * @param {Array<{ name: string, details: string, status: 'supported' | 'partial' | 'unsupported', statusText: string }>} rows
+     */
+    renderFormatsDiagnostics(rows) {
+      if (!dom.formatsTableBody) return;
+      const frag = document.createDocumentFragment();
+      for (const row of rows || []) {
+        const tr = document.createElement('tr');
+
+        const th = document.createElement('th');
+        th.scope = 'row';
+        th.textContent = row.name;
+
+        const detailsTd = document.createElement('td');
+        detailsTd.textContent = row.details;
+
+        const statusTd = document.createElement('td');
+        const badge = document.createElement('span');
+        const level =
+          row.status === 'supported' || row.status === 'partial' || row.status === 'unsupported'
+            ? row.status
+            : 'unsupported';
+        badge.className = `format-status-badge format-status-badge--${level}`;
+        badge.textContent = row.statusText;
+        statusTd.appendChild(badge);
+
+        tr.append(th, detailsTd, statusTd);
+        frag.appendChild(tr);
+      }
+      dom.formatsTableBody.replaceChildren(frag);
+    },
   };
 }

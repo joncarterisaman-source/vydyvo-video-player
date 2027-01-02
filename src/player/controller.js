@@ -19,10 +19,12 @@ import {
   parseSubtitleFileContent,
 } from '../utils/subtitles.js';
 import { deriveTitleFromUrl, validateVideoUrl } from '../utils/url-validator.js';
+import { parseM3uPlaylist, parseXspfPlaylist } from '../utils/playlists.js';
 
-const VIDEO_EXT_RE = /\.(mp4|m4v|webm|ogg|ogv|mov|mkv|avi|ts|m3u8|mp3|wav|flac|m4a|opus)$/i;
+const VIDEO_EXT_RE = /\.(mp4|m4v|webm|ogg|ogv|mov|mkv|avi|ts|m2ts|m3u8|mpd|flv|wmv|vob|3gp|mp3|wav|flac|m4a|opus)$/i;
 const AUDIO_EXT_RE = /\.(mp3|wav|flac|m4a|opus)$/i;
-const SUBTITLE_EXT_RE = /\.(vtt|srt|ass|ssa|sbv)$/i;
+const SUBTITLE_EXT_RE = /\.(vtt|srt|ass|ssa|sbv|ttml|dfxp|xml|lrc|sub)$/i;
+const PLAYLIST_EXT_RE = /\.(m3u|xspf)$/i;
 const FRAME_STEP_SECONDS = 1 / 30;
 const MAX_SUBTITLE_BYTES = 5 * 1024 * 1024; // 5 МБ (M-8)
 
@@ -151,20 +153,52 @@ export function resolvePlayableSource(video, canPlayType) {
   return video.src;
 }
 
+function extractLowerPathname(src) {
+  if (typeof src !== 'string' || !src.trim()) return '';
+  const trimmed = src.trim();
+  try {
+    const parsed = new URL(trimmed, 'http://localhost');
+    return parsed.pathname.toLowerCase();
+  } catch {
+    return trimmed.split(/[?#]/)[0].toLowerCase();
+  }
+}
+
 /**
  * Перевіряє, чи є посилання або шлях HLS-потоком (.m3u8), ігноруючи query та hash.
  * @param {string} src
  * @returns {boolean}
  */
 export function isHlsSource(src) {
-  if (typeof src !== 'string' || !src.trim()) return false;
-  const trimmed = src.trim();
-  try {
-    const parsed = new URL(trimmed, 'http://localhost');
-    return parsed.pathname.toLowerCase().endsWith('.m3u8');
-  } catch {
-    return trimmed.split(/[?#]/)[0].toLowerCase().endsWith('.m3u8');
-  }
+  return extractLowerPathname(src).endsWith('.m3u8');
+}
+
+/**
+ * Перевіряє, чи є посилання або шлях MPEG-DASH потоком (.mpd), ігноруючи query та hash.
+ * @param {string} src
+ * @returns {boolean}
+ */
+export function isDashSource(src) {
+  return extractLowerPathname(src).endsWith('.mpd');
+}
+
+/**
+ * Перевіряє, чи є посилання або шлях FLV-потоком (.flv), ігноруючи query та hash.
+ * @param {string} src
+ * @returns {boolean}
+ */
+export function isFlvSource(src) {
+  return extractLowerPathname(src).endsWith('.flv');
+}
+
+/**
+ * Перевіряє, чи є посилання або шлях MPEG-TS потоком (.ts або .m2ts), ігноруючи query та hash.
+ * @param {string} src
+ * @returns {boolean}
+ */
+export function isMpegTsSource(src) {
+  const pathname = extractLowerPathname(src);
+  return pathname.endsWith('.ts') || pathname.endsWith('.m2ts');
 }
 
 /**
@@ -237,6 +271,8 @@ export function createPlayerController({ dom, store, renderer }) {
   let touchSeekAccum = 0;
   let abRafId = null;
   let hlsInstance = null;
+  let dashInstance = null;
+  let mpegtsInstance = null;
   let wakeLockSentinel = null;
   let sleepMode = 'off';
   let sleepDeadlineMs = 0;
@@ -754,15 +790,46 @@ export function createPlayerController({ dom, store, renderer }) {
     sentinel.release().catch(() => {});
   }
 
-  // === HLS.js життєвий цикл ===
-  function destroyHls() {
+  // === Життєвий цикл потокових рушіїв (HLS.js, dash.js, mpegts.js) ===
+  function destroyStreamingEngines() {
     if (hlsInstance) {
       try {
         hlsInstance.destroy();
       } catch {
-        /* Ігноруємо помилки знищення */
+        /* Ігноруємо помилки знищення HLS */
       }
       hlsInstance = null;
+    }
+    if (dashInstance) {
+      try {
+        dashInstance.reset();
+      } catch {
+        /* Ігноруємо помилки скидання DASH */
+      }
+      dashInstance = null;
+    }
+    if (mpegtsInstance) {
+      try {
+        mpegtsInstance.pause();
+      } catch {
+        /* Ігноруємо помилки паузи mpegts */
+      }
+      try {
+        mpegtsInstance.unload();
+      } catch {
+        /* Ігноруємо помилки вивантаження mpegts */
+      }
+      try {
+        mpegtsInstance.detachMediaElement();
+      } catch {
+        /* Ігноруємо помилки від’єднання mpegts */
+      }
+      try {
+        mpegtsInstance.destroy();
+      } catch {
+        /* Ігноруємо помилки знищення mpegts */
+      }
+      mpegtsInstance = null;
     }
     renderer.renderHlsLevels([], -1, { onSelect: () => {} });
   }
@@ -960,7 +1027,7 @@ export function createPlayerController({ dom, store, renderer }) {
     videoEl.dataset.loadGen = String(gen);
     retriedWithoutCors = false;
     retriedWithFallbackSrc = false;
-    destroyHls();
+    destroyStreamingEngines();
     stopABMonitor();
     cancelAutonext();
     clearWaitingTimer();
@@ -1032,7 +1099,13 @@ export function createPlayerController({ dom, store, renderer }) {
     rebuildVideoTracks(video, gen);
     applySettingsToVideoElement();
 
-    if (isHlsSource(chosenSrc)) {
+    const sourceHint = video.fileName || '';
+    const isHls = isHlsSource(chosenSrc) || isHlsSource(sourceHint);
+    const isDash = isDashSource(chosenSrc) || isDashSource(sourceHint);
+    const isFlv = isFlvSource(chosenSrc) || isFlvSource(sourceHint);
+    const isMpegTs = isMpegTsSource(chosenSrc) || isMpegTsSource(sourceHint);
+
+    if (isHls) {
       const canNativeHls =
         typeof videoEl.canPlayType === 'function' &&
         videoEl.canPlayType('application/vnd.apple.mpegurl') !== '';
@@ -1075,7 +1148,7 @@ export function createPlayerController({ dom, store, renderer }) {
             hlsInstance?.recoverMediaError();
             return;
           }
-          destroyHls();
+          destroyStreamingEngines();
           isLoading = false;
           renderer.renderLoading(false);
           const msg = 'Не вдалося відтворити HLS-потік (.m3u8). Перевірте посилання або доступність сервера.';
@@ -1084,6 +1157,55 @@ export function createPlayerController({ dom, store, renderer }) {
         });
         return;
       }
+    }
+
+    if (isDash && typeof window.dashjs?.MediaPlayer === 'function') {
+      const dashUrl = resolveAbsoluteAssetUrl(chosenSrc) || chosenSrc;
+      dashInstance = window.dashjs.MediaPlayer().create();
+      if (typeof dashInstance.updateSettings === 'function') {
+        dashInstance.updateSettings({
+          debug: { logLevel: 0 },
+        });
+      }
+      const dashEvents = window.dashjs.MediaPlayer.events;
+      if (dashEvents?.ERROR && typeof dashInstance.on === 'function') {
+        dashInstance.on(dashEvents.ERROR, () => {
+          if (!isActiveGeneration(gen)) return;
+          destroyStreamingEngines();
+          isLoading = false;
+          renderer.renderLoading(false);
+          const msg = 'Не вдалося відтворити MPEG-DASH потік (.mpd). Перевірте посилання або доступність сервера.';
+          renderer.renderError(msg);
+          renderer.announce(`Помилка DASH: ${msg}`);
+        });
+      }
+      dashInstance.initialize(videoEl, dashUrl, Boolean(autoplay));
+      return;
+    }
+
+    if ((isFlv || isMpegTs) && typeof window.mpegts?.isSupported === 'function' && window.mpegts.isSupported()) {
+      const streamUrl = resolveAbsoluteAssetUrl(chosenSrc) || chosenSrc;
+      mpegtsInstance = window.mpegts.createPlayer({
+        type: isFlv ? 'flv' : 'mpegts',
+        url: streamUrl,
+        isLive: false,
+      });
+      if (window.mpegts.Events?.ERROR && typeof mpegtsInstance.on === 'function') {
+        mpegtsInstance.on(window.mpegts.Events.ERROR, () => {
+          if (!isActiveGeneration(gen)) return;
+          destroyStreamingEngines();
+          isLoading = false;
+          renderer.renderLoading(false);
+          const label = isFlv ? 'FLV (.flv)' : 'MPEG-TS (.ts/.m2ts)';
+          const msg = `Не вдалося відтворити потік ${label}. Перевірте файл або доступність сервера.`;
+          renderer.renderError(msg);
+          renderer.announce(`Помилка відтворення ${label}`);
+        });
+      }
+      mpegtsInstance.attachMediaElement(videoEl);
+      mpegtsInstance.load();
+      if (autoplay) safePlay(gen);
+      return;
     }
 
     videoEl.src = chosenSrc;
@@ -1377,7 +1499,54 @@ export function createPlayerController({ dom, store, renderer }) {
         URL.revokeObjectURL(blobUrl);
       }
       renderer.showToast({
-        message: `Не вдалося прочитати файл субтитрів «${file.name}». Підтримуються формати WebVTT, SRT, ASS/SSA та SBV (UTF-8, UTF-16, Windows-1251).`,
+        message: `Не вдалося прочитати файл субтитрів «${file.name}». Підтримуються формати WebVTT, SRT, ASS/SSA, SBV, TTML/DFXP, LRC та MicroDVD (.sub) у кодуваннях UTF-8, UTF-16, Windows-1251, KOI8-U.`,
+        type: 'error',
+      });
+    }
+  }
+
+  async function importPlaylistFile(file) {
+    if (file.size > MAX_SUBTITLE_BYTES) {
+      renderer.showToast({
+        message: `Файл плейлиста «${file.name}» занадто великий (максимум 5 МБ).`,
+        type: 'error',
+      });
+      return;
+    }
+
+    try {
+      const buffer = await file.arrayBuffer();
+      const text = decodeSubtitleBytes(buffer);
+      const lower = file.name.toLowerCase();
+      const tracks = lower.endsWith('.xspf') ? parseXspfPlaylist(text) : parseM3uPlaylist(text);
+
+      if (tracks.length === 0) {
+        renderer.showToast({
+          message: `У плейлисті «${file.name}» не знайдено коректних медіапосилань.`,
+          type: 'error',
+        });
+        return;
+      }
+
+      saveCurrentPlaybackProgress(true);
+      hasUserInteracted = true;
+      const added = store.addImportedPlaylist(tracks);
+      if (added.length === 0) {
+        renderer.showToast({
+          message: `У плейлисті «${file.name}» не знайдено безпечних посилань для відтворення.`,
+          type: 'error',
+        });
+        return;
+      }
+
+      refreshPlaylistUI();
+      loadCurrentVideo({ autoplay: true });
+      const msg = `Імпортовано ${added.length} елементів із плейлиста`;
+      renderer.showToast({ message: msg, type: 'success' });
+      renderer.announce(msg);
+    } catch {
+      renderer.showToast({
+        message: `Не вдалося прочитати плейлист «${file.name}». Підтримуються формати M3U та XSPF.`,
         type: 'error',
       });
     }
@@ -1457,12 +1626,15 @@ export function createPlayerController({ dom, store, renderer }) {
     const files = Array.from(fileList || []);
     if (files.length === 0) return;
 
+    const playlistFiles = [];
     const videoFiles = [];
     const subtitleFiles = [];
     const unsupported = [];
 
     for (const file of files) {
-      if (SUBTITLE_EXT_RE.test(file.name) || file.type === 'text/vtt') {
+      if (PLAYLIST_EXT_RE.test(file.name)) {
+        playlistFiles.push(file);
+      } else if (SUBTITLE_EXT_RE.test(file.name) || file.type === 'text/vtt') {
         subtitleFiles.push(file);
       } else if (
         VIDEO_EXT_RE.test(file.name) ||
@@ -1475,6 +1647,10 @@ export function createPlayerController({ dom, store, renderer }) {
       }
     }
 
+    for (const plFile of playlistFiles) {
+      await importPlaylistFile(plFile);
+    }
+
     if (videoFiles.length > 0) {
       importVideoFiles(videoFiles);
     }
@@ -1485,7 +1661,7 @@ export function createPlayerController({ dom, store, renderer }) {
 
     for (const badFile of unsupported) {
       renderer.showToast({
-        message: `Файл «${badFile.name}» не розпізнано. Перетягніть відео, аудіо (.mp3, .flac, .wav) або субтитри (.vtt, .srt, .ass, .sbv).`,
+        message: `Файл «${badFile.name}» не розпізнано. Перетягніть відео, аудіо, плейлист (.m3u, .xspf) або субтитри (.vtt, .srt, .ass, .sbv, .ttml, .lrc, .sub).`,
         type: 'error',
       });
     }
@@ -2613,6 +2789,61 @@ export function createPlayerController({ dom, store, renderer }) {
           return;
         }
 
+        // Апаратні медіаклавіші Smart TV / пультів / клавіатур
+        const mediaKey = event.key || event.code;
+        switch (mediaKey) {
+          case 'MediaPlayPause':
+            event.preventDefault();
+            togglePlay();
+            return;
+          case 'MediaPlay':
+            event.preventDefault();
+            if (videoEl.paused || videoEl.ended) {
+              togglePlay();
+            }
+            return;
+          case 'MediaPause':
+            event.preventDefault();
+            if (!videoEl.paused) {
+              videoEl.pause();
+              renderer.announce('Пауза');
+            }
+            return;
+          case 'MediaFastForward':
+            event.preventDefault();
+            seekBy(10);
+            return;
+          case 'MediaRewind':
+            event.preventDefault();
+            seekBy(-10);
+            return;
+          case 'MediaTrackNext':
+            event.preventDefault();
+            saveCurrentPlaybackProgress(true);
+            if (store.selectNext()) {
+              hasUserInteracted = true;
+              refreshPlaylistUI();
+              loadCurrentVideo({ autoplay: true });
+            }
+            return;
+          case 'MediaTrackPrevious':
+            event.preventDefault();
+            saveCurrentPlaybackProgress(true);
+            if (store.selectPrev()) {
+              hasUserInteracted = true;
+              refreshPlaylistUI();
+              loadCurrentVideo({ autoplay: true });
+            }
+            return;
+          case 'MediaStop':
+            event.preventDefault();
+            videoEl.pause();
+            seekTo(0, { showOsdText: 'Зупинено', announceText: 'Відтворення зупинено' });
+            return;
+          default:
+            break;
+        }
+
         // Фікс української Windows-розкладки: відкривати довідку ЛИШЕ за символом '?' (не Shift+Slash ',')
         const isHelpCombo = event.key === '?';
         if (isHelpCombo) {
@@ -2924,12 +3155,118 @@ export function createPlayerController({ dom, store, renderer }) {
       { signal: globalSignal },
     );
 
+    const probeCanPlay = (mimes) => {
+      if (typeof videoEl.canPlayType !== 'function') return '';
+      let best = '';
+      for (const mime of mimes) {
+        const res = videoEl.canPlayType(mime);
+        if (res === 'probably') return 'probably';
+        if (res === 'maybe') best = 'maybe';
+      }
+      return best;
+    };
+
+    const statusFromCanPlay = (res) => {
+      if (res === 'probably') return { status: 'supported', statusText: 'Підтримується' };
+      if (res === 'maybe') return { status: 'partial', statusText: 'Можливо' };
+      return { status: 'unsupported', statusText: 'Не підтримується' };
+    };
+
+    const collectFormatsDiagnostics = () => {
+      const hasMse = typeof window.MediaSource !== 'undefined' || typeof window.ManagedMediaSource !== 'undefined';
+      const hlsNative = probeCanPlay(['application/vnd.apple.mpegurl', 'application/x-mpegURL']) !== '';
+      const hlsJs = Boolean(typeof window.Hls === 'function' && window.Hls.isSupported?.());
+      const dashSupported = Boolean(typeof window.dashjs?.MediaPlayer === 'function' && hasMse);
+      const mpegtsSupported = Boolean(typeof window.mpegts?.isSupported === 'function' && window.mpegts.isSupported());
+
+      return [
+        {
+          name: 'H.264 / AVC',
+          details: 'Відеокодек (MP4, M4V, MOV, MKV)',
+          ...statusFromCanPlay(probeCanPlay(['video/mp4; codecs="avc1.42E01E"', 'video/mp4; codecs="avc1.64001F"'])),
+        },
+        {
+          name: 'H.265 / HEVC',
+          details: 'Відеокодек (MP4, MOV, MKV)',
+          ...statusFromCanPlay(probeCanPlay(['video/mp4; codecs="hvc1.1.6.L93.B0"', 'video/mp4; codecs="hev1.1.6.L93.B0"'])),
+        },
+        {
+          name: 'VP9',
+          details: 'Відеокодек (WebM, MKV)',
+          ...statusFromCanPlay(probeCanPlay(['video/webm; codecs="vp9"', 'video/webm; codecs="vp09.00.10.08"'])),
+        },
+        {
+          name: 'AV1',
+          details: 'Сучасний відеокодек (MP4, WebM)',
+          ...statusFromCanPlay(probeCanPlay(['video/mp4; codecs="av01.0.04M.08"', 'video/webm; codecs="av01.0.04M.08"'])),
+        },
+        {
+          name: 'AAC',
+          details: 'Аудіокодек (MP4, M4A, HLS, DASH)',
+          ...statusFromCanPlay(probeCanPlay(['audio/mp4; codecs="mp4a.40.2"'])),
+        },
+        {
+          name: 'Opus',
+          details: 'Аудіокодек (WebM, OGG, Opus)',
+          ...statusFromCanPlay(probeCanPlay(['audio/ogg; codecs="opus"', 'audio/webm; codecs="opus"'])),
+        },
+        {
+          name: 'FLAC',
+          details: 'Аудіо без втрат (FLAC)',
+          ...statusFromCanPlay(probeCanPlay(['audio/flac', 'audio/x-flac'])),
+        },
+        {
+          name: 'HLS (.m3u8)',
+          details: hlsNative ? 'Нативний Safari / WebKit' : hlsJs ? 'Офлайн-рушій hls.js' : 'Потік HTTP Live Streaming',
+          status: hlsNative || hlsJs ? 'supported' : 'unsupported',
+          statusText: hlsNative || hlsJs ? 'Підтримується' : 'Не підтримується',
+        },
+        {
+          name: 'MPEG-DASH (.mpd)',
+          details: dashSupported ? 'Офлайн-рушій dash.js (MSE)' : 'Адаптивний потік DASH',
+          status: dashSupported ? 'supported' : 'unsupported',
+          statusText: dashSupported ? 'Підтримується' : 'Не підтримується',
+        },
+        {
+          name: 'FLV / MPEG-TS (.flv, .ts)',
+          details: mpegtsSupported ? 'Офлайн-рушій mpegts.js (MSE)' : 'Потоки FLV та MPEG-TS (.ts, .m2ts)',
+          status: mpegtsSupported ? 'supported' : 'unsupported',
+          statusText: mpegtsSupported ? 'Підтримується' : 'Не підтримується',
+        },
+        {
+          name: 'Субтитри (7 форматів)',
+          details: '.vtt, .srt, .ass/.ssa, .sbv, .ttml/.dfxp, .lrc, .sub + UTF-8/16, CP1251, KOI8-U',
+          status: 'supported',
+          statusText: 'Підтримується',
+        },
+        {
+          name: 'Плейлисти (.m3u, .xspf)',
+          details: 'Вбудований парсер IPTV M3U та VLC XSPF',
+          status: 'supported',
+          statusText: 'Підтримується',
+        },
+      ];
+    };
+
+    dom.btnOpenFormats?.addEventListener(
+      'click',
+      () => {
+        closeSettingsPopover();
+        renderer.renderFormatsDiagnostics(collectFormatsDiagnostics());
+        dom.formatsDialog?.showModal();
+      },
+      { signal: globalSignal },
+    );
+    dom.btnCloseFormats?.addEventListener('click', () => dom.formatsDialog?.close(), { signal: globalSignal });
+    dom.btnOkFormats?.addEventListener('click', () => dom.formatsDialog?.close(), { signal: globalSignal });
+
     dom.btnShortcuts.addEventListener('click', () => dom.shortcutsDialog.showModal(), { signal: globalSignal });
     dom.btnCloseShortcuts.addEventListener('click', () => dom.shortcutsDialog.close(), { signal: globalSignal });
     dom.btnOkShortcuts.addEventListener('click', () => dom.shortcutsDialog.close(), { signal: globalSignal });
 
     setupDialogBackdropFallback(dom.urlDialog);
     setupDialogBackdropFallback(dom.shortcutsDialog);
+    setupDialogBackdropFallback(dom.formatsDialog);
 
     // Контроли HUD (клік мишею знімає фокус з кнопки, зберігаючи Tab-навігацію з клавіатури)
     dom.btnPlay.addEventListener(
@@ -3544,7 +3881,7 @@ export function createPlayerController({ dom, store, renderer }) {
       () => {
         saveCurrentPlaybackProgress(true);
         releaseWakeLock();
-        destroyHls();
+        destroyStreamingEngines();
         store.cleanupAllObjectUrls();
       },
       { signal: globalSignal },
@@ -3583,7 +3920,7 @@ export function createPlayerController({ dom, store, renderer }) {
   function destroy() {
     saveCurrentPlaybackProgress(true);
     releaseWakeLock();
-    destroyHls();
+    destroyStreamingEngines();
     clearSleepTimer({ silent: true });
     controllerAbort.abort();
     tracksAbortController?.abort();

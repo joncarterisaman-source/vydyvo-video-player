@@ -89,7 +89,10 @@ export function deriveTitleFromUrl(urlString) {
     const segments = parsed.pathname.split('/').filter(Boolean);
     const last = segments.length > 0 ? segments[segments.length - 1] : parsed.hostname;
     const decoded = decodeURIComponent(last);
-    const withoutExt = decoded.replace(/\.(mp4|webm|ogg|ogv|mov|mkv|m4v|avi|ts|m3u8|mp3|flac|wav|m4a|opus)$/i, '');
+    const withoutExt = decoded.replace(
+      /\.(mp4|webm|ogg|ogv|mov|mkv|m4v|avi|ts|m2ts|m3u8|mpd|flv|wmv|vob|3gp|mp3|flac|wav|m4a|opus)$/i,
+      '',
+    );
     const cleaned = withoutExt.replace(/[_-]+/g, ' ').trim();
     return cleaned || parsed.hostname || 'Відео за посиланням';
   } catch {

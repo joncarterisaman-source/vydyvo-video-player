@@ -48,12 +48,30 @@ var mimeTypes = map[string]string{
 	".ogg":         "video/ogg",
 	".ogv":         "video/ogg",
 	".m3u8":        "application/vnd.apple.mpegurl",
+	".mpd":         "application/dash+xml",
+	".m4s":         "video/iso.segment",
+	".flv":         "video/x-flv",
 	".ts":          "video/mp2t",
+	".m2ts":        "video/mp2t",
+	".avi":         "video/x-msvideo",
+	".wmv":         "video/x-ms-wmv",
+	".vob":         "video/mpeg",
+	".mpg":         "video/mpeg",
+	".mpeg":        "video/mpeg",
+	".divx":        "video/x-msvideo",
+	".3gp":         "video/3gpp",
+	".rmvb":        "application/vnd.rn-realmedia-vbr",
+	".m3u":         "audio/x-mpegurl",
+	".xspf":        "application/xspf+xml",
 	".vtt":         "text/vtt; charset=utf-8",
 	".srt":         "text/plain; charset=utf-8",
 	".ass":         "text/plain; charset=utf-8",
 	".ssa":         "text/plain; charset=utf-8",
 	".sbv":         "text/plain; charset=utf-8",
+	".ttml":        "application/ttml+xml; charset=utf-8",
+	".dfxp":        "application/ttml+xml; charset=utf-8",
+	".lrc":         "text/plain; charset=utf-8",
+	".sub":         "text/plain; charset=utf-8",
 	".mp3":         "audio/mpeg",
 	".flac":        "audio/flac",
 	".wav":         "audio/wav",
@@ -64,6 +82,38 @@ var mimeTypes = map[string]string{
 	".png":         "image/png",
 	".svg":         "image/svg+xml",
 	".ico":         "image/x-icon",
+}
+
+var transcodeExts = map[string]bool{
+	".avi":  true,
+	".wmv":  true,
+	".vob":  true,
+	".rmvb": true,
+	".mpg":  true,
+	".mpeg": true,
+	".divx": true,
+	".3gp":  true,
+}
+
+func needsTranscode(filePath string) bool {
+	return transcodeExts[strings.ToLower(filepath.Ext(filePath))]
+}
+
+type activityStreamWriter struct {
+	w            http.ResponseWriter
+	flusher      http.Flusher
+	lastActivity *atomic.Int64
+}
+
+func (a *activityStreamWriter) Write(p []byte) (int, error) {
+	if a.lastActivity != nil {
+		a.lastActivity.Store(time.Now().Unix())
+	}
+	n, err := a.w.Write(p)
+	if a.flusher != nil && n > 0 {
+		a.flusher.Flush()
+	}
+	return n, err
 }
 
 type externalRegistry struct {
@@ -182,6 +232,77 @@ func newWebHandler(webFS fs.FS, externals *externalRegistry, lastActivity *atomi
 			w.Header().Set("Cache-Control", "no-cache")
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			http.ServeContent(w, r, info.Name(), info.ModTime(), f)
+			return
+		}
+
+		// Потоковий локальний транскодинг екзотичних контейнерів (.avi/.wmv/.vob/.rmvb/.mpg/.mpeg/.divx/.3gp) через системний ffmpeg
+		if strings.HasPrefix(r.URL.Path, "/__transcode/") {
+			rest := strings.TrimPrefix(r.URL.Path, "/__transcode/")
+			id := strings.SplitN(rest, "/", 2)[0]
+			filePath, ok := externals.lookup(id)
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			info, err := os.Stat(filePath)
+			if err != nil || info.IsDir() {
+				http.NotFound(w, r)
+				return
+			}
+			ffmpegPath, err := exec.LookPath("ffmpeg")
+			if err != nil {
+				http.Error(w, "ffmpeg not found", http.StatusServiceUnavailable)
+				return
+			}
+
+			w.Header().Set("Content-Type", "video/mp4")
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			if r.Method == http.MethodHead {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+
+			ctx, cancel := context.WithCancel(r.Context())
+			defer cancel()
+
+			cmd := exec.CommandContext(
+				ctx,
+				ffmpegPath,
+				"-hide_banner",
+				"-loglevel", "error",
+				"-i", filePath,
+				"-c:v", "libx264",
+				"-preset", "ultrafast",
+				"-pix_fmt", "yuv420p",
+				"-c:a", "aac",
+				"-movflags", "frag_keyframe+empty_moov",
+				"-f", "mp4",
+				"pipe:1",
+			)
+			cmd.Stderr = io.Discard
+
+			stdout, err := cmd.StdoutPipe()
+			if err != nil {
+				http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+				return
+			}
+			if err := cmd.Start(); err != nil {
+				http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+				return
+			}
+
+			w.WriteHeader(http.StatusOK)
+			flusher, _ := w.(http.Flusher)
+			dst := &activityStreamWriter{
+				w:            w,
+				flusher:      flusher,
+				lastActivity: lastActivity,
+			}
+
+			_, _ = io.Copy(dst, stdout)
+			cancel()
+			_ = cmd.Wait()
 			return
 		}
 
@@ -393,6 +514,14 @@ func findChromiumAppBrowser() string {
 			"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
 			"/Applications/Chromium.app/Contents/MacOS/Chromium",
 		}
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			knownPaths = append(knownPaths,
+				filepath.Join(home, "Applications", "Google Chrome.app", "Contents", "MacOS", "Google Chrome"),
+				filepath.Join(home, "Applications", "Microsoft Edge.app", "Contents", "MacOS", "Microsoft Edge"),
+				filepath.Join(home, "Applications", "Brave Browser.app", "Contents", "MacOS", "Brave Browser"),
+				filepath.Join(home, "Applications", "Chromium.app", "Contents", "MacOS", "Chromium"),
+			)
+		}
 		for _, p := range knownPaths {
 			if st, err := os.Stat(p); err == nil && !st.IsDir() {
 				return p
@@ -464,6 +593,8 @@ func main() {
 	}
 
 	externals := newExternalRegistry()
+	_, ffmpegAvailable := exec.LookPath("ffmpeg")
+	hasFFmpeg := ffmpegAvailable == nil
 	var initialOpenPath string
 	var initialOpenTitle string
 	for _, rawArg := range flag.Args() {
@@ -473,7 +604,11 @@ func main() {
 		}
 		if id, title, regErr := externals.register(normalized); regErr == nil {
 			if initialOpenPath == "" {
-				initialOpenPath = "/__external/" + id
+				if hasFFmpeg && needsTranscode(normalized) {
+					initialOpenPath = "/__transcode/" + id
+				} else {
+					initialOpenPath = "/__external/" + id
+				}
 				initialOpenTitle = title
 			}
 		} else {

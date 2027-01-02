@@ -613,3 +613,150 @@ kbd {
   color: var(--text-secondary);
   line-height: 1.4;
 }
+
+/* === Кнопка «Підтримувані формати» та діалог діагностики кодеків === */
+.settings-formats-btn {
+  margin-top: 10px;
+}
+
+.formats-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.formats-intro {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.formats-table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  max-block-size: min(440px, 56dvh);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-canvas);
+  container-type: inline-size;
+}
+
+.formats-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--text-sm);
+  --label-1: "Формат / Кодек";
+  --label-2: "Деталі";
+  --label-3: "Статус";
+}
+
+.formats-table thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+}
+
+.formats-table thead th {
+  padding: 10px 12px;
+  text-align: left;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+  background-color: var(--bg-surface-2);
+  border-bottom: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+
+.formats-table tbody th,
+.formats-table tbody td {
+  padding: 10px 12px;
+  text-align: left;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.formats-table tbody tr:last-child th,
+.formats-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.formats-table tbody th {
+  font-weight: 600;
+  color: var(--text-primary);
+  background-color: var(--bg-canvas);
+  white-space: nowrap;
+}
+
+.formats-table tbody td {
+  color: var(--text-secondary);
+}
+
+.format-status-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.format-status-badge--supported {
+  background-color: var(--success-tint);
+  color: var(--success-text);
+}
+
+.format-status-badge--partial {
+  background-color: var(--amber-tint);
+  color: var(--amber-text);
+}
+
+.format-status-badge--unsupported {
+  background-color: var(--danger-tint);
+  color: var(--danger-on-tint);
+}
+
+@container (width < 460px) {
+  .formats-table,
+  .formats-table thead,
+  .formats-table tbody,
+  .formats-table tr,
+  .formats-table th,
+  .formats-table td {
+    display: block;
+  }
+
+  .formats-table thead {
+    display: none;
+  }
+
+  .formats-table tbody tr {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .formats-table tbody th,
+  .formats-table tbody td {
+    padding: 4px 0;
+    border-bottom: 0;
+    white-space: normal;
+  }
+
+  .formats-table tbody td:nth-child(2)::before {
+    content: var(--label-2) ": ";
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  .formats-table tbody td:nth-child(3)::before {
+    content: var(--label-3) ": ";
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+}
+

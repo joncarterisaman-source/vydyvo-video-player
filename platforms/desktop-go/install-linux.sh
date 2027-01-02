@@ -87,7 +87,7 @@ Icon=vydyvo
 Terminal=false
 Categories=AudioVideo;Video;Player;
 Keywords=video;player;відео;плеєр;субтитри;видиво;
-MimeType=video/mp4;video/webm;video/ogg;video/x-matroska;video/quicktime;video/mp2t;application/vnd.apple.mpegurl;audio/mpeg;audio/flac;audio/ogg;audio/wav;audio/mp4;audio/opus;
+MimeType=video/mp4;video/webm;video/ogg;video/x-matroska;video/quicktime;video/mp2t;video/x-flv;video/x-msvideo;video/x-ms-wmv;video/mpeg;video/3gpp;application/vnd.apple.mpegurl;application/dash+xml;audio/x-mpegurl;application/xspf+xml;audio/mpeg;audio/flac;audio/ogg;audio/wav;audio/mp4;audio/opus;
 StartupNotify=true
 StartupWMClass=vydyvo
 EOF

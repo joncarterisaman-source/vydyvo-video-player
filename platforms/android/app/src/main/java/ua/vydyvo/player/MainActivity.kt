@@ -273,11 +273,15 @@ class MainActivity : AppCompatActivity() {
                 token.contains("ass") ||
                 token.contains("ssa") ||
                 token.contains("sbv") ||
+                token.contains("ttml") ||
+                token.contains("dfxp") ||
+                token.contains("lrc") ||
+                token.contains("sub") ||
                 token.contains("subrip") ||
                 token.startsWith("text/")
         }
         if (wantsSubtitles) {
-            // Keep "*/*" for subtitle selection so .srt / .vtt are never greyed out
+            // Keep "*/*" for subtitle/lyrics selection so .srt / .vtt / .ttml / .dfxp / .lrc / .sub are never greyed out
             return "*/*"
         }
 
