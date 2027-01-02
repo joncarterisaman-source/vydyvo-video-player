@@ -1,10 +1,10 @@
 /**
- * Service Worker для офлайн-кешування оболонки відеоплеєра «Видиво» (v1.3.0).
- * КРИТИЧНО для iOS Safari / iPhone 11: запити з заголовком Range та відеофайли
- * (.mp4, .webm, .m4v, .m3u8, .mpd, .m4s, .flv тощо) ніколи не перехоплюються, щоб зберегти коректне перемотування.
+ * Service Worker для офлайн-кешування оболонки відеоплеєра «Видиво» (v1.4.0).
+ * КРИТИЧНО для iOS Safari / iPhone 11: запити з заголовком Range, транскодер /__transcode/
+ * та медіафайли ніколи не перехоплюються, щоб зберегти коректне перемотування.
  */
 
-const CACHE_NAME = 'vydyvo-shell-v4';
+const CACHE_NAME = 'vydyvo-shell-v5';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -19,6 +19,7 @@ const APP_SHELL_ASSETS = [
   './styles/panels.css',
   './src/main.js',
   './src/utils/time.js',
+  './src/utils/formats.js',
   './src/utils/subtitles.js',
   './src/utils/playlists.js',
   './src/utils/url-validator.js',
@@ -71,10 +72,14 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // КРИТИЧНО для Safari / iPhone 11: не перехоплювати Range-запити, відео-, аудіо-, HLS-, DASH-, FLV- та TS-потоки
+  // КРИТИЧНО для Safari / iPhone 11: не перехоплювати Range-запити, транскодування та медіапотоки
   if (
     request.headers.has('range') ||
-    /\.(mp4|webm|ogg|ogv|mov|mkv|m4v|avi|m3u8|mpd|m4s|flv|ts|m2ts|mp3|flac|wav|m4a|opus)$/i.test(url.pathname)
+    url.pathname.startsWith('/__transcode/') ||
+    url.pathname.startsWith('/__external/') ||
+    /\.(mp4|m4v|webm|mkv|mov|qt|ogv|ogg|ogm|m3u8|mpd|m4s|flv|f4v|ts|m2ts|mts|trp|tp|avi|divx|xvid|wmv|asf|vob|mpg|mpeg|m2v|mpv|3gp|3g2|rm|rmvb|mxf|dv|wtv|dvr-ms|mp3|flac|wav|m4a|aac|oga|opus|wma|aiff|aif|aifc|alac|ape|wv|mpc|ac3|eac3|dts|amr|awb|caf|mka|ra|spx|tta|tak|dsf|dff|au|snd)$/i.test(
+      url.pathname,
+    )
   ) {
     return;
   }

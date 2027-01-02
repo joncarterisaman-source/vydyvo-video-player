@@ -90,8 +90,8 @@
         id="btn-add-subtitles"
         class="btn-secondary"
         type="button"
-        aria-label="Додати субтитри (.vtt, .srt, .ass, .ttml, .lrc, .sub)"
-        title="Додати субтитри (.vtt, .srt, .ass, .sbv, .ttml, .lrc, .sub)"
+        aria-label="Додати субтитри (14 форматів)"
+        title="Додати субтитри (.vtt, .srt, .ass, .sbv, .ttml, .lrc, .sub, .smi, .stl, .rt, .jss, .scc, .txt)"
       >
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <rect x="2" y="4" width="20" height="16" rx="3"/>
@@ -161,14 +161,14 @@
     <input
       id="file-video-input"
       type="file"
-      accept=".mp4,.m4v,.webm,.ogv,.ogg,.mov,.mkv,.avi,.ts,.m2ts,.m3u8,.mpd,.flv,.m3u,.xspf,.wmv,.vob,.3gp,.mp3,.wav,.flac,.m4a,.opus,video/*,audio/*"
+      accept=".mp4,.m4v,.webm,.mkv,.mov,.qt,.ogv,.ogg,.ogm,.m3u8,.mpd,.flv,.f4v,.ts,.m2ts,.mts,.trp,.tp,.avi,.divx,.xvid,.wmv,.asf,.vob,.mpg,.mpeg,.m2v,.mpv,.3gp,.3g2,.rm,.rmvb,.mxf,.dv,.wtv,.dvr-ms,.amv,.mod,.tod,.ivf,.y4m,.hevc,.h264,.h265,.av1,.bik,.smk,.nsv,.nuv,.roq,.swf,.mp3,.flac,.wav,.m4a,.aac,.oga,.opus,.wma,.aiff,.aif,.aifc,.alac,.ape,.wv,.mpc,.ac3,.eac3,.dts,.amr,.awb,.caf,.mka,.ra,.spx,.tta,.tak,.dsf,.dff,.au,.snd,.gsm,.voc,.m3u,.xspf,.pls,.asx,.wpl,.cue,video/*,audio/*"
       multiple
       hidden
     >
     <input
       id="file-subtitle-input"
       type="file"
-      accept=".vtt,.srt,.ass,.ssa,.sbv,.ttml,.dfxp,.xml,.lrc,.sub,text/vtt,text/plain,application/ttml+xml,application/xml"
+      accept=".vtt,.srt,.ass,.ssa,.sbv,.ttml,.dfxp,.xml,.sub,.lrc,.smi,.sami,.stl,.rt,.jss,.scc,.txt,text/vtt,text/plain,application/ttml+xml,application/xml"
       hidden
     >
   </header>
@@ -506,7 +506,7 @@
             <line x1="12" y1="3" x2="12" y2="15"/>
           </svg>
           <p class="drop-overlay-title">Відпустіть файл для відкриття</p>
-          <p class="drop-overlay-desc">Відео (.mp4, .webm, .mkv, .m3u8, .mpd, .flv, .ts), аудіо (.mp3, .flac, .wav), плейлисти (.m3u, .xspf) або субтитри (.vtt, .srt, .ass, .sbv, .ttml, .lrc, .sub)</p>
+          <p class="drop-overlay-desc">40+ відео, 25+ аудіо, потоки (.m3u8, .mpd, .flv, .ts), плейлисти (.m3u, .xspf, .pls, .asx, .wpl), розділи (.cue) або субтитри (14 форматів)</p>
         </div>
 
         <!-- Екран помилки відтворення -->
@@ -704,7 +704,7 @@
                 <legend class="settings-sub-legend">Доріжка субтитрів</legend>
                 <div id="settings-subtitle-tracks" class="radio-list"></div>
                 <button id="btn-settings-add-sub" class="settings-action-btn" type="button">
-                  Додати субтитри (.vtt, .srt, .ass, .ttml, .lrc, .sub)
+                  Додати субтитри (14 форматів)
                 </button>
               </fieldset>
 
@@ -1153,6 +1153,34 @@
       <p class="formats-intro">
         Жива перевірка кодеків, контейнерів, потокових рушіїв та парсерів на цьому пристрої (повністю офлайн, без зовнішніх CDN).
       </p>
+
+      <div class="formats-summary-grid" aria-label="Зведення підтримуваних форматів">
+        <div class="formats-summary-card">
+          <strong class="formats-summary-val">40+ відео</strong>
+          <span class="formats-summary-sub">MP4, MKV, WebM, MOV, AVI, WMV, VOB, MXF</span>
+        </div>
+        <div class="formats-summary-card">
+          <strong class="formats-summary-val">25+ аудіо</strong>
+          <span class="formats-summary-sub">MP3, FLAC, WAV, Opus, AAC, WMA, AC3, DTS</span>
+        </div>
+        <div class="formats-summary-card">
+          <strong class="formats-summary-val">4 потокові протоколи</strong>
+          <span class="formats-summary-sub">HLS, MPEG-DASH, FLV, MPEG-TS</span>
+        </div>
+        <div class="formats-summary-card">
+          <strong class="formats-summary-val">14 форматів субтитрів</strong>
+          <span class="formats-summary-sub">VTT, SRT, ASS, SBV, TTML, LRC, SAMI, STL, SCC</span>
+        </div>
+        <div class="formats-summary-card">
+          <strong class="formats-summary-val">5 форматів плейлистів</strong>
+          <span class="formats-summary-sub">M3U/M3U8, XSPF, PLS, ASX, WPL + CUE</span>
+        </div>
+        <div class="formats-summary-card">
+          <strong class="formats-summary-val">On-the-fly FFmpeg на ПК</strong>
+          <span class="formats-summary-sub">Автоматичне транскодування рідкісних кодеків</span>
+        </div>
+      </div>
+
       <div class="formats-table-wrapper" tabindex="0" role="region" aria-labelledby="formats-table-caption">
         <table class="formats-table">
           <caption id="formats-table-caption" class="sr-only">
@@ -1172,7 +1200,7 @@
 
     <div class="dialog-footer">
       <p class="shortcuts-footer-note">
-        Субтитри (7 форматів) і плейлисти (M3U / XSPF) обробляються локально у плеєрі з автовизначенням кодувань UTF-8, UTF-16, Windows-1251 та KOI8-U.
+        Субтитри (14 форматів, 7 кодувань: UTF-8, UTF-16, Windows-1251, KOI8-U, ISO-8859-5, IBM866) та плейлисти (5 форматів + CUE) обробляються локально.
       </p>
       <button id="btn-ok-formats" class="btn-primary" type="button">Закрити</button>
     </div>

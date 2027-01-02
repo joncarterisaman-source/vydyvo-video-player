@@ -19,12 +19,25 @@ import {
   parseSubtitleFileContent,
 } from '../utils/subtitles.js';
 import { deriveTitleFromUrl, validateVideoUrl } from '../utils/url-validator.js';
-import { parseM3uPlaylist, parseXspfPlaylist } from '../utils/playlists.js';
+import {
+  parseAsxWplPlaylist,
+  parseCueSheet,
+  parseM3uPlaylist,
+  parsePlsPlaylist,
+  parseXspfPlaylist,
+} from '../utils/playlists.js';
+import {
+  detectMediaFormat,
+  getExtension,
+  isAudioExtension,
+  isCueExtension,
+  isMediaExtension,
+  isPlaylistImportExtension,
+  isSubtitleExtension,
+  isTranscodeRecommended,
+  stripMediaExtension,
+} from '../utils/formats.js';
 
-const VIDEO_EXT_RE = /\.(mp4|m4v|webm|ogg|ogv|mov|mkv|avi|ts|m2ts|m3u8|mpd|flv|wmv|vob|3gp|mp3|wav|flac|m4a|opus)$/i;
-const AUDIO_EXT_RE = /\.(mp3|wav|flac|m4a|opus)$/i;
-const SUBTITLE_EXT_RE = /\.(vtt|srt|ass|ssa|sbv|ttml|dfxp|xml|lrc|sub)$/i;
-const PLAYLIST_EXT_RE = /\.(m3u|xspf)$/i;
 const FRAME_STEP_SECONDS = 1 / 30;
 const MAX_SUBTITLE_BYTES = 5 * 1024 * 1024; // 5 МБ (M-8)
 
@@ -183,22 +196,29 @@ export function isDashSource(src) {
 }
 
 /**
- * Перевіряє, чи є посилання або шлях FLV-потоком (.flv), ігноруючи query та hash.
+ * Перевіряє, чи є посилання або шлях FLV-потоком (.flv, .f4v), ігноруючи query та hash.
  * @param {string} src
  * @returns {boolean}
  */
 export function isFlvSource(src) {
-  return extractLowerPathname(src).endsWith('.flv');
+  const pathname = extractLowerPathname(src);
+  return pathname.endsWith('.flv') || pathname.endsWith('.f4v');
 }
 
 /**
- * Перевіряє, чи є посилання або шлях MPEG-TS потоком (.ts або .m2ts), ігноруючи query та hash.
+ * Перевіряє, чи є посилання або шлях MPEG-TS потоком (.ts, .m2ts, .mts, .trp, .tp), ігноруючи query та hash.
  * @param {string} src
  * @returns {boolean}
  */
 export function isMpegTsSource(src) {
   const pathname = extractLowerPathname(src);
-  return pathname.endsWith('.ts') || pathname.endsWith('.m2ts');
+  return (
+    pathname.endsWith('.ts') ||
+    pathname.endsWith('.m2ts') ||
+    pathname.endsWith('.mts') ||
+    pathname.endsWith('.trp') ||
+    pathname.endsWith('.tp')
+  );
 }
 
 /**
@@ -252,6 +272,7 @@ export function createPlayerController({ dom, store, renderer }) {
   let lastCueSignature = '';
   let retriedWithoutCors = false;
   let retriedWithFallbackSrc = false;
+  let retriedWithTranscode = false;
   let hideHudTimer = null;
   let waitingTimer = null;
   let autonextTimer = null;
@@ -1027,6 +1048,7 @@ export function createPlayerController({ dom, store, renderer }) {
     videoEl.dataset.loadGen = String(gen);
     retriedWithoutCors = false;
     retriedWithFallbackSrc = false;
+    retriedWithTranscode = false;
     destroyStreamingEngines();
     stopABMonitor();
     cancelAutonext();
@@ -1461,7 +1483,8 @@ export function createPlayerController({ dom, store, renderer }) {
       const { vttContent } = parseSubtitleFileContent(text, file.name);
       const blob = new Blob([vttContent], { type: 'text/vtt;charset=utf-8' });
       blobUrl = URL.createObjectURL(blob);
-      const cleanName = file.name.replace(SUBTITLE_EXT_RE, '') || 'Зовнішні субтитри';
+      const ext = getExtension(file.name);
+      const cleanName = (ext ? file.name.slice(0, -ext.length) : file.name) || 'Зовнішні субтитри';
 
       const added = store.addSubtitleTrack(targetVideoId, {
         label: cleanName,
@@ -1499,7 +1522,61 @@ export function createPlayerController({ dom, store, renderer }) {
         URL.revokeObjectURL(blobUrl);
       }
       renderer.showToast({
-        message: `Не вдалося прочитати файл субтитрів «${file.name}». Підтримуються формати WebVTT, SRT, ASS/SSA, SBV, TTML/DFXP, LRC та MicroDVD (.sub) у кодуваннях UTF-8, UTF-16, Windows-1251, KOI8-U.`,
+        message: `Не вдалося прочитати файл субтитрів «${file.name}». Підтримуються 14 форматів (.vtt, .srt, .ass/.ssa, .sbv, .ttml/.dfxp, .lrc, .sub, .smi, .txt, .stl, .rt, .jss, .scc) та 7 кодувань.`,
+        type: 'error',
+      });
+    }
+  }
+
+  async function importCueFile(file) {
+    const currentVideo = store.getCurrentVideo();
+    if (!currentVideo) {
+      renderer.showToast({
+        message: 'Спочатку відкрийте аудіо або відео, щоб додати розділи з CUE-файлу.',
+        type: 'error',
+      });
+      return;
+    }
+
+    if (file.size > MAX_SUBTITLE_BYTES) {
+      renderer.showToast({
+        message: `Файл «${file.name}» занадто великий (максимум 5 МБ).`,
+        type: 'error',
+      });
+      return;
+    }
+
+    try {
+      const buffer = await file.arrayBuffer();
+      const text = decodeSubtitleBytes(buffer);
+      const parsedChapters = parseCueSheet(text);
+
+      if (parsedChapters.length === 0) {
+        renderer.showToast({
+          message: `У CUE-файлі «${file.name}» не знайдено жодного розділу INDEX 01.`,
+          type: 'error',
+        });
+        return;
+      }
+
+      const applied = store.setVideoChapters(currentVideo.id, parsedChapters);
+      const updatedVideo = store.getCurrentVideo();
+      if (updatedVideo && updatedVideo.id === currentVideo.id) {
+        const duration = getDuration();
+        const storageKey = getStableVideoKey(updatedVideo);
+        activeChapterIndex = getActiveChapterIndex(updatedVideo, videoEl.currentTime || 0);
+        renderer.renderChapters(updatedVideo, activeChapterIndex, { onSeek: handleChapterSeek });
+        renderer.renderActiveChapter(updatedVideo, activeChapterIndex);
+        renderer.renderSeekMarkers(updatedVideo, store.getBookmarks(storageKey), duration);
+        updateMediaSessionMetadata();
+      }
+
+      const msg = `Додано ${applied.length} розділів із CUE-файлу`;
+      renderer.showToast({ message: msg, type: 'success' });
+      renderer.announce(msg);
+    } catch {
+      renderer.showToast({
+        message: `Не вдалося прочитати CUE-файл «${file.name}».`,
         type: 'error',
       });
     }
@@ -1517,8 +1594,17 @@ export function createPlayerController({ dom, store, renderer }) {
     try {
       const buffer = await file.arrayBuffer();
       const text = decodeSubtitleBytes(buffer);
-      const lower = file.name.toLowerCase();
-      const tracks = lower.endsWith('.xspf') ? parseXspfPlaylist(text) : parseM3uPlaylist(text);
+      const ext = getExtension(file.name);
+      let tracks = [];
+      if (ext === '.xspf') {
+        tracks = parseXspfPlaylist(text);
+      } else if (ext === '.pls') {
+        tracks = parsePlsPlaylist(text);
+      } else if (ext === '.asx' || ext === '.wpl') {
+        tracks = parseAsxWplPlaylist(text);
+      } else {
+        tracks = parseM3uPlaylist(text);
+      }
 
       if (tracks.length === 0) {
         renderer.showToast({
@@ -1546,7 +1632,7 @@ export function createPlayerController({ dom, store, renderer }) {
       renderer.announce(msg);
     } catch {
       renderer.showToast({
-        message: `Не вдалося прочитати плейлист «${file.name}». Підтримуються формати M3U та XSPF.`,
+        message: `Не вдалося прочитати плейлист «${file.name}». Підтримуються формати M3U, XSPF, PLS, ASX та WPL.`,
         type: 'error',
       });
     }
@@ -1556,8 +1642,8 @@ export function createPlayerController({ dom, store, renderer }) {
   function importVideoFiles(files) {
     const entries = files.map((file) => {
       const src = URL.createObjectURL(file);
-      const title = file.name.replace(VIDEO_EXT_RE, '').trim() || file.name;
-      const isAudio = AUDIO_EXT_RE.test(file.name) || file.type.startsWith('audio/');
+      const title = stripMediaExtension(file.name).trim() || file.name;
+      const isAudio = isAudioExtension(file.name) || file.type.startsWith('audio/');
       return {
         title,
         src,
@@ -1579,10 +1665,43 @@ export function createPlayerController({ dom, store, renderer }) {
   }
 
   /**
+   * Визначає безпечний URL для автоматичного транскодування (напр. `/__external/<id>` → `/__transcode/<id>`).
+   * @param {string} srcUrl
+   * @param {string} [explicitTranscodeUrl]
+   * @returns {string}
+   */
+  function deriveTranscodeUrl(srcUrl, explicitTranscodeUrl = '') {
+    if (typeof explicitTranscodeUrl === 'string' && explicitTranscodeUrl.trim()) {
+      const trimmed = explicitTranscodeUrl.trim();
+      if (trimmed.startsWith('/')) {
+        try {
+          return new URL(trimmed, window.location.origin).href;
+        } catch {
+          return '';
+        }
+      }
+      const check = validateVideoUrl(trimmed);
+      return check.valid && check.url ? check.url : '';
+    }
+
+    if (typeof srcUrl !== 'string' || !srcUrl) return '';
+    try {
+      const parsed = new URL(srcUrl, window.location.origin);
+      if (parsed.origin === window.location.origin && parsed.pathname.startsWith('/__external/')) {
+        parsed.pathname = parsed.pathname.replace(/^\/__external\//, '/__transcode/');
+        return parsed.href;
+      }
+    } catch {
+      /* Ігноруємо некоректний URL */
+    }
+    return '';
+  }
+
+  /**
    * Уніфікований міст для відкриття зовнішніх відеофайлів із нативних обгорток (iOS, Android, Electron, Go).
    * @param {string} rawUrl
    * @param {string} [rawTitle]
-   * @param {{ fileName?: string, fileSize?: number, autoplay?: boolean }} [opts]
+   * @param {{ fileName?: string, fileSize?: number, autoplay?: boolean, transcodeUrl?: string }} [opts]
    */
   function openExternalMedia(rawUrl, rawTitle = '', opts = {}) {
     if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
@@ -1604,6 +1723,7 @@ export function createPlayerController({ dom, store, renderer }) {
     const cleanTitle =
       String(rawTitle || '').trim() ||
       deriveTitleFromUrl(resolvedUrl);
+    const transcodeUrl = deriveTranscodeUrl(resolvedUrl, opts?.transcodeUrl);
 
     saveCurrentPlaybackProgress(true);
     hasUserInteracted = true;
@@ -1611,6 +1731,7 @@ export function createPlayerController({ dom, store, renderer }) {
       {
         title: cleanTitle,
         src: resolvedUrl,
+        transcodeUrl: transcodeUrl || undefined,
         isObjectUrl: false,
         fileName: opts?.fileName || cleanTitle,
         fileSize: Number.isFinite(Number(opts?.fileSize)) ? Number(opts.fileSize) : undefined,
@@ -1626,18 +1747,21 @@ export function createPlayerController({ dom, store, renderer }) {
     const files = Array.from(fileList || []);
     if (files.length === 0) return;
 
+    const cueFiles = [];
     const playlistFiles = [];
     const videoFiles = [];
     const subtitleFiles = [];
     const unsupported = [];
 
     for (const file of files) {
-      if (PLAYLIST_EXT_RE.test(file.name)) {
+      if (isCueExtension(file.name)) {
+        cueFiles.push(file);
+      } else if (isPlaylistImportExtension(file.name)) {
         playlistFiles.push(file);
-      } else if (SUBTITLE_EXT_RE.test(file.name) || file.type === 'text/vtt') {
+      } else if (isSubtitleExtension(file.name) || file.type === 'text/vtt') {
         subtitleFiles.push(file);
       } else if (
-        VIDEO_EXT_RE.test(file.name) ||
+        isMediaExtension(file.name) ||
         file.type.startsWith('video/') ||
         file.type.startsWith('audio/')
       ) {
@@ -1655,13 +1779,17 @@ export function createPlayerController({ dom, store, renderer }) {
       importVideoFiles(videoFiles);
     }
 
+    for (const cueFile of cueFiles) {
+      await importCueFile(cueFile);
+    }
+
     for (const subFile of subtitleFiles) {
       await importSubtitleFile(subFile);
     }
 
     for (const badFile of unsupported) {
       renderer.showToast({
-        message: `Файл «${badFile.name}» не розпізнано. Перетягніть відео, аудіо, плейлист (.m3u, .xspf) або субтитри (.vtt, .srt, .ass, .sbv, .ttml, .lrc, .sub).`,
+        message: `Файл «${badFile.name}» не розпізнано. Перетягніть відео, аудіо, плейлист (.m3u, .xspf, .pls, .asx, .wpl), розділи (.cue) або субтитри (14 форматів).`,
         type: 'error',
       });
     }
@@ -2547,16 +2675,38 @@ export function createPlayerController({ dom, store, renderer }) {
           return;
         }
 
+        const transcodeCandidate = deriveTranscodeUrl(current.src, current.transcodeUrl);
+        if (transcodeCandidate && !retriedWithTranscode) {
+          retriedWithTranscode = true;
+          renderer.showToast({
+            message: 'Автоматичне транскодування формату…',
+            type: 'status',
+          });
+          renderer.announce('Запущено автоматичне транскодування формату');
+          videoEl.src = transcodeCandidate;
+          videoEl.load();
+          if (lastLoadAutoplay) {
+            safePlay(loadGeneration);
+          }
+          return;
+        }
+
         isLoading = false;
         clearWaitingTimer();
         renderer.renderLoading(false);
 
         const code = videoEl.error?.code;
+        const detectedFormat = detectMediaFormat(current);
+        const needsDesktopTranscoder = isTranscodeRecommended(current.fileName || current.src || '');
         let message =
-          'Не вдалося завантажити відео. Перевірте посилання, з’єднання з інтернетом або дозволи сервера.';
-        if (code === 3 || (code === 4 && current.sourceType === 'local')) {
-          message =
-            'Ваш браузер не підтримує формат або кодек цього відеофайлу. Спробуйте MP4 (H.264) або WebM.';
+          'Не вдалося завантажити медіа. Перевірте посилання, з’єднання з інтернетом або дозволи сервера.';
+        if (code === 3 || code === 4 || needsDesktopTranscoder) {
+          if (detectedFormat && (needsDesktopTranscoder || code === 4 || code === 3)) {
+            message = `Браузер не підтримує формат ${detectedFormat}. Відкрийте цей файл у десктопній версії «Видиво» з автоматичним FFmpeg-транскодуванням або конвертуйте у MP4/WebM.`;
+          } else if (code === 3 || (code === 4 && current.sourceType === 'local')) {
+            message =
+              'Ваш браузер не підтримує формат або кодек цього медіафайлу. Спробуйте десктопну версію «Видиво» з FFmpeg або формат MP4 (H.264) / WebM.';
+          }
         }
         renderer.renderError(message);
         renderer.announce(`Помилка відтворення: ${message}`);
@@ -3234,16 +3384,22 @@ export function createPlayerController({ dom, store, renderer }) {
           statusText: mpegtsSupported ? 'Підтримується' : 'Не підтримується',
         },
         {
-          name: 'Субтитри (7 форматів)',
-          details: '.vtt, .srt, .ass/.ssa, .sbv, .ttml/.dfxp, .lrc, .sub + UTF-8/16, CP1251, KOI8-U',
+          name: 'Субтитри (14 форматів)',
+          details: '.vtt, .srt, .ass/.ssa, .sbv, .ttml/.dfxp, .lrc, .sub (MicroDVD/SubViewer), .smi, .txt (MPL2), .stl, .rt, .jss, .scc + 7 кодувань',
           status: 'supported',
           statusText: 'Підтримується',
         },
         {
-          name: 'Плейлисти (.m3u, .xspf)',
-          details: 'Вбудований парсер IPTV M3U та VLC XSPF',
+          name: 'Плейлисти (5 + CUE)',
+          details: 'M3U/M3U8, XSPF, PLS, ASX, WPL та розділи CUE Sheet (.cue)',
           status: 'supported',
           statusText: 'Підтримується',
+        },
+        {
+          name: 'Десктопний FFmpeg',
+          details: 'On-the-fly транскодування AVI, WMV, VOB, RMVB, MXF, WMA, AC3, DTS, APE',
+          status: document.documentElement.dataset.native === 'true' ? 'supported' : 'partial',
+          statusText: document.documentElement.dataset.native === 'true' ? 'Активно' : 'У ПК-версії',
         },
       ];
     };

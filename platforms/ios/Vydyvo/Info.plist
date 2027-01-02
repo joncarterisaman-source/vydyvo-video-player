@@ -30,7 +30,7 @@
 	<array>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>Відео, потоки (HLS / DASH / FLV) та плейлисти</string>
+			<string>Відео, потоки (HLS / DASH / FLV / TS) та плейлисти</string>
 			<key>LSHandlerRank</key>
 			<string>Alternate</string>
 			<key>LSItemContentTypes</key>
@@ -38,34 +38,54 @@
 				<string>public.mpeg-4</string>
 				<string>com.apple.quicktime-movie</string>
 				<string>public.movie</string>
+				<string>public.avi</string>
+				<string>public.mpeg</string>
+				<string>public.3gpp</string>
+				<string>public.3gpp2</string>
 				<string>public.mpeg-2-transport-stream</string>
 				<string>com.apple.m3u-playlist</string>
+				<string>ua.vydyvo.mkv</string>
 				<string>ua.vydyvo.m3u8</string>
 				<string>ua.vydyvo.mpd</string>
 				<string>ua.vydyvo.m4s</string>
 				<string>ua.vydyvo.flv</string>
+				<string>ua.vydyvo.wmv</string>
+				<string>ua.vydyvo.mxf</string>
 				<string>ua.vydyvo.m3u</string>
 				<string>ua.vydyvo.xspf</string>
+				<string>ua.vydyvo.pls</string>
+				<string>ua.vydyvo.asx</string>
+				<string>ua.vydyvo.wpl</string>
+				<string>ua.vydyvo.cue</string>
 			</array>
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>Аудіофайл</string>
+			<string>Аудіофайл (25+ форматів)</string>
 			<key>LSHandlerRank</key>
 			<string>Alternate</string>
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>public.audio</string>
 				<string>public.mp3</string>
+				<string>public.aac-audio</string>
+				<string>public.aiff-audio</string>
+				<string>public.ac3-audio</string>
+				<string>com.apple.coreaudio-format</string>
 				<string>org.xiph.flac</string>
 				<string>com.microsoft.waveform-audio</string>
 				<string>public.mpeg-4-audio</string>
 				<string>org.xiph.opus</string>
+				<string>ua.vydyvo.wma</string>
+				<string>ua.vydyvo.ape</string>
+				<string>ua.vydyvo.wv</string>
+				<string>ua.vydyvo.dts</string>
+				<string>ua.vydyvo.mka</string>
 			</array>
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>Субтитри та тексти LRC (VTT / SRT / ASS / SSA / SBV / TTML / DFXP / SUB / LRC)</string>
+			<string>Субтитри та тексти (14 форматів: VTT / SRT / ASS / SBV / TTML / SUB / LRC / SMI / STL / RT / JSS / SCC / MPL2)</string>
 			<key>LSHandlerRank</key>
 			<string>Alternate</string>
 			<key>LSItemContentTypes</key>
@@ -80,6 +100,12 @@
 				<string>ua.vydyvo.dfxp</string>
 				<string>ua.vydyvo.lrc</string>
 				<string>ua.vydyvo.sub</string>
+				<string>ua.vydyvo.smi</string>
+				<string>ua.vydyvo.stl</string>
+				<string>ua.vydyvo.rt</string>
+				<string>ua.vydyvo.jss</string>
+				<string>ua.vydyvo.scc</string>
+				<string>ua.vydyvo.mpl</string>
 				<string>public.plain-text</string>
 			</array>
 		</dict>
@@ -399,6 +425,391 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>sub</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>text/plain</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.movie</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Matroska Video (MKV)</string>
+			<key>UTTypeIdentifier</key>
+			<string>ua.vydyvo.mkv</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>mkv</string>
+					<string>mk3d</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>video/x-matroska</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.movie</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Windows Media Video (WMV / ASF)</string>
+			<key>UTTypeIdentifier</key>
+			<string>ua.vydyvo.wmv</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>wmv</string>
+					<string>asf</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>video/x-ms-wmv</string>
+					<string>video/x-ms-asf</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.movie</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Material Exchange Format (MXF)</string>
+			<key>UTTypeIdentifier</key>
+			<string>ua.vydyvo.mxf</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>mxf</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>application/mxf</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.audio</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Windows Media Audio (WMA)</string>
+			<key>UTTypeIdentifier</key>
+			<string>ua.vydyvo.wma</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>wma</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>audio/x-ms-wma</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.audio</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Monkey's Audio (APE)</string>
+			<key>UTTypeIdentifier</key>
+			<string>ua.vydyvo.ape</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>ape</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>audio/x-ape</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.audio</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>WavPack Audio (WV)</string>
+			<key>UTTypeIdentifier</key>
+			<string>ua.vydyvo.wv</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>wv</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>audio/wavpack</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.audio</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>DTS Digital Surround Audio</string>
+			<key>UTTypeIdentifier</key>
+			<string>ua.vydyvo.dts</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>dts</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>audio/vnd.dts</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.audio</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Matroska Audio (MKA)</string>
+			<key>UTTypeIdentifier</key>
+			<string>ua.vydyvo.mka</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>mka</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>audio/x-matroska</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.plain-text</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>PLS Playlist</string>
+			<key>UTTypeIdentifier</key>
+			<string>ua.vydyvo.pls</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>pls</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>audio/x-scpls</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.xml</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>ASX Playlist</string>
+			<key>UTTypeIdentifier</key>
+			<string>ua.vydyvo.asx</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>asx</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>video/x-ms-asf</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.xml</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Windows Media Playlist (WPL)</string>
+			<key>UTTypeIdentifier</key>
+			<string>ua.vydyvo.wpl</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>wpl</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>application/vnd.ms-wpl</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.plain-text</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>CUE Sheet</string>
+			<key>UTTypeIdentifier</key>
+			<string>ua.vydyvo.cue</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>cue</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>application/x-cue</string>
+					<string>text/plain</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.plain-text</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>SAMI Subtitles (SMI / SAMI)</string>
+			<key>UTTypeIdentifier</key>
+			<string>ua.vydyvo.smi</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>smi</string>
+					<string>sami</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>application/smil+xml</string>
+					<string>text/plain</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.plain-text</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Spruce Subtitle File (STL)</string>
+			<key>UTTypeIdentifier</key>
+			<string>ua.vydyvo.stl</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>stl</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>text/plain</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.plain-text</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>RealText Subtitles (RT)</string>
+			<key>UTTypeIdentifier</key>
+			<string>ua.vydyvo.rt</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>rt</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>text/vnd.rn-realtext</string>
+					<string>text/plain</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.plain-text</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>JACOSub Subtitles (JSS)</string>
+			<key>UTTypeIdentifier</key>
+			<string>ua.vydyvo.jss</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>jss</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>text/plain</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.plain-text</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Scenarist Closed Captions (SCC)</string>
+			<key>UTTypeIdentifier</key>
+			<string>ua.vydyvo.scc</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>scc</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>text/plain</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.plain-text</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>MPL2 Subtitles (MPL)</string>
+			<key>UTTypeIdentifier</key>
+			<string>ua.vydyvo.mpl</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>mpl</string>
 				</array>
 				<key>public.mime-type</key>
 				<array>

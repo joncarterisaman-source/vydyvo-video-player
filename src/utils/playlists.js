@@ -1,14 +1,15 @@
 /**
- * Безпечний парсер плейлистів M3U / M3U8 (IPTV / списки #EXTINF) та XSPF (VLC XML) (v1.3.0).
+ * Безпечний парсер плейлистів (5 форматів: M3U/M3U8, XSPF, PLS, ASX, WPL)
+ * та CUE-розділів (.cue) для відеоплеєра «Видиво» (v1.4.0).
  * 0 innerHTML: усі назви очищаються від тегів розмітки, а посилання проходять сувору валідацію.
  */
 
 import { stripBom } from './subtitles.js';
 import { deriveTitleFromUrl, validateVideoUrl } from './url-validator.js';
+import { stripMediaExtension } from './formats.js';
 
 const DANGEROUS_SCHEME_RE = /^(?:javascript|data|vbscript|file|blob|about|mailto|tel|ftp):/i;
 const ANY_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
-const MEDIA_EXT_RE = /\.(mp4|m4v|webm|ogg|ogv|mov|mkv|avi|ts|m2ts|m3u8|mpd|flv|wmv|vob|3gp|mp3|wav|flac|m4a|opus)$/i;
 
 const XML_ENTITIES = {
   '&amp;': '&',
@@ -122,7 +123,7 @@ function derivePlaylistTrackTitle(urlOrPath) {
     const segments = cleanPath.split('/').filter(Boolean);
     const last = segments.length > 0 ? segments[segments.length - 1] : cleanPath;
     const decoded = decodeURIComponent(last);
-    const withoutExt = decoded.replace(MEDIA_EXT_RE, '');
+    const withoutExt = stripMediaExtension(decoded);
     const cleaned = withoutExt.replace(/[_-]+/g, ' ').trim();
     return cleaned || 'Медіа з плейлиста';
   } catch {
@@ -224,4 +225,221 @@ export function parseXspfPlaylist(text) {
   }
 
   return items;
+}
+
+/**
+ * Парсить плейлист у форматі PLS (.pls — INI-формат Winamp / Shoutcast: File1=..., Title1=..., Length1=...).
+ * @param {string} text
+ * @returns {Array<{ title: string, url: string, duration: number | null }>}
+ */
+export function parsePlsPlaylist(text) {
+  if (typeof text !== 'string') return [];
+
+  const cleaned = stripBom(text).replace(/\r\n?/g, '\n');
+  const entriesByIndex = new Map();
+
+  for (const rawLine of cleaned.split('\n')) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith(';') || line.startsWith('#') || line.startsWith('[')) continue;
+
+    const match = /^(File|Title|Length)(\d+)\s*=\s*(.*)$/i.exec(line);
+    if (!match) continue;
+
+    const key = match[1].toLowerCase();
+    const index = Number(match[2]);
+    const value = match[3].trim();
+    if (!Number.isInteger(index) || index <= 0) continue;
+
+    let entry = entriesByIndex.get(index);
+    if (!entry) {
+      entry = { file: '', title: '', duration: null };
+      entriesByIndex.set(index, entry);
+    }
+
+    if (key === 'file') {
+      entry.file = value;
+    } else if (key === 'title') {
+      entry.title = sanitizeTrackTitle(value);
+    } else if (key === 'length') {
+      const sec = Number(value);
+      entry.duration = Number.isFinite(sec) && sec > 0 ? sec : null;
+    }
+  }
+
+  const sortedIndices = Array.from(entriesByIndex.keys()).sort((a, b) => a - b);
+  const items = [];
+
+  for (const idx of sortedIndices) {
+    const entry = entriesByIndex.get(idx);
+    const safeUrl = validatePlaylistUrl(entry.file);
+    if (!safeUrl) continue;
+
+    items.push({
+      title: entry.title || derivePlaylistTrackTitle(safeUrl),
+      url: safeUrl,
+      duration: entry.duration,
+    });
+  }
+
+  return items;
+}
+
+/**
+ * Парсить XML-плейлисти Windows Media ASX (.asx — `<entry><title>...</title><ref href="..."/></entry>`)
+ * та WPL (.wpl — `<media src="..."/>`). 0 innerHTML, сувора валідація URL.
+ * @param {string} text
+ * @returns {Array<{ title: string, url: string, duration: number | null }>}
+ */
+export function parseAsxWplPlaylist(text) {
+  if (typeof text !== 'string') return [];
+
+  const withoutComments = stripBom(text).replace(/<!--[\s\S]*?-->/g, '');
+  const items = [];
+
+  const getAttr = (attrs, name) => {
+    const m = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i').exec(attrs);
+    return m ? decodeXmlEntities(m[1] ?? m[2] ?? '').trim() : '';
+  };
+
+  // 1. ASX: <entry>...</entry>
+  const entryRegex = /<entry\b[^>]*>([\s\S]*?)<\/entry>/gi;
+  let match;
+  while ((match = entryRegex.exec(withoutComments)) !== null) {
+    const body = match[1];
+    const refMatch = /<ref\b([^>]*?)\/?>/i.exec(body);
+    if (!refMatch) continue;
+
+    const rawHref = getAttr(refMatch[1], 'href');
+    const safeUrl = validatePlaylistUrl(rawHref);
+    if (!safeUrl) continue;
+
+    const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(body);
+    const title = titleMatch ? sanitizeTrackTitle(cleanXmlText(titleMatch[1])) : '';
+
+    items.push({
+      title: title || derivePlaylistTrackTitle(safeUrl),
+      url: safeUrl,
+      duration: null,
+    });
+  }
+
+  if (items.length > 0) {
+    return items;
+  }
+
+  // 2. WPL / SMIL: <media src="..." .../>
+  const mediaRegex = /<media\b([^>]*?)\/?>/gi;
+  while ((match = mediaRegex.exec(withoutComments)) !== null) {
+    const attrs = match[1];
+    const rawSrc = getAttr(attrs, 'src');
+    const safeUrl = validatePlaylistUrl(rawSrc);
+    if (!safeUrl) continue;
+
+    const rawTitle = getAttr(attrs, 'trackTitle') || getAttr(attrs, 'title');
+    const title = sanitizeTrackTitle(rawTitle);
+
+    items.push({
+      title: title || derivePlaylistTrackTitle(safeUrl),
+      url: safeUrl,
+      duration: null,
+    });
+  }
+
+  return items;
+}
+
+/**
+ * Парсить файл розмітки CUE Sheet (.cue) у масив розділів `{ time, title }`
+ * (`TRACK`, `TITLE`, `PERFORMER`, `INDEX 01 mm:ss:ff`, де 75 кадрів = 1 с).
+ * @param {string} text
+ * @returns {Array<{ time: number, title: string }>}
+ */
+export function parseCueSheet(text) {
+  if (typeof text !== 'string') return [];
+
+  const cleaned = stripBom(text).replace(/\r\n?/g, '\n');
+  const unquote = (raw) => {
+    const t = raw.trim();
+    if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
+      return t.slice(1, -1).trim();
+    }
+    return t;
+  };
+
+  let albumPerformer = '';
+  let currentTrack = null;
+  const rawTracks = [];
+
+  const pushTrack = () => {
+    if (!currentTrack) return;
+    const time = currentTrack.index01 ?? currentTrack.index00;
+    if (Number.isFinite(time) && time >= 0) {
+      const cleanTitle = sanitizeTrackTitle(currentTrack.title);
+      const cleanPerformer = sanitizeTrackTitle(currentTrack.performer);
+      let label = cleanTitle || `Трек ${currentTrack.number}`;
+      if (cleanPerformer && cleanTitle && cleanPerformer !== albumPerformer) {
+        label = `${cleanPerformer} — ${cleanTitle}`;
+      }
+      rawTracks.push({
+        time: Number(time.toFixed(2)),
+        title: label,
+      });
+    }
+  };
+
+  for (const rawLine of cleaned.split('\n')) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('REM ')) continue;
+
+    const trackMatch = /^TRACK\s+(\d+)\b/i.exec(line);
+    if (trackMatch) {
+      pushTrack();
+      currentTrack = {
+        number: Number(trackMatch[1]),
+        title: '',
+        performer: '',
+        index01: null,
+        index00: null,
+      };
+      continue;
+    }
+
+    const titleMatch = /^TITLE\s+(.+)$/i.exec(line);
+    if (titleMatch) {
+      if (currentTrack) {
+        currentTrack.title = unquote(titleMatch[1]);
+      }
+      continue;
+    }
+
+    const perfMatch = /^PERFORMER\s+(.+)$/i.exec(line);
+    if (perfMatch) {
+      const perf = unquote(perfMatch[1]);
+      if (currentTrack) {
+        currentTrack.performer = perf;
+      } else {
+        albumPerformer = perf;
+      }
+      continue;
+    }
+
+    const indexMatch = /^INDEX\s+(\d{2})\s+(\d{1,4}):(\d{2}):(\d{2})$/i.exec(line);
+    if (indexMatch && currentTrack) {
+      const idxCode = indexMatch[1];
+      const mm = Number(indexMatch[2]);
+      const ss = Number(indexMatch[3]);
+      const ff = Number(indexMatch[4]);
+      if (ss > 59 || ff > 74) continue;
+      const seconds = mm * 60 + ss + ff / 75;
+      if (idxCode === '01') {
+        currentTrack.index01 = seconds;
+      } else if (idxCode === '00' && currentTrack.index00 === null) {
+        currentTrack.index00 = seconds;
+      }
+    }
+  }
+
+  pushTrack();
+  rawTracks.sort((a, b) => a.time - b.time);
+  return rawTracks;
 }

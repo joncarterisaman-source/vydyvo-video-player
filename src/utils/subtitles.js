@@ -1,8 +1,9 @@
 /**
- * Робота із субтитрами та текстами пісень (v1.3.0):
- * - автодекодування кодувань UTF-8 / UTF-16LE / UTF-16BE / Windows-1251 / KOI8-U;
- * - парсери 7 форматів: WebVTT (.vtt), SubRip (.srt), ASS/SSA (.ass, .ssa),
- *   YouTube SBV (.sbv), TTML/DFXP (.ttml, .dfxp, .xml), LRC (.lrc), MicroDVD (.sub);
+ * Робота із субтитрами та текстами пісень (v1.4.0):
+ * - автодекодування 7 кодувань: UTF-8 / UTF-16LE / UTF-16BE / Windows-1251 / KOI8-U / ISO-8859-5 / IBM866;
+ * - парсери 14 форматів: WebVTT (.vtt), SubRip (.srt), ASS/SSA (.ass, .ssa), YouTube SBV (.sbv),
+ *   TTML/DFXP (.ttml, .dfxp, .xml), LRC (.lrc), MicroDVD (.sub), SubViewer 2.0 (.sub),
+ *   SAMI (.smi, .sami), MPL2 (.txt), Spruce STL (.stl), RealText (.rt), JACOsub (.jss), Scenarist SCC (.scc);
  * - зсув синхронізації субтитрів (subtitleOffset) та XSS-безпечна санітизація реплік.
  */
 
@@ -15,13 +16,14 @@ const VTT_HEADER_PATTERN = /^WEBVTT(?:\s|$|[-–—])/;
 const UK_COMMON_LOWER_RE = /[оаиітвекрсулмпднзгчяйюїєґ]/g;
 const CYRILLIC_LOWER_RE = /[а-яіїєґё]/g;
 const CYRILLIC_UPPER_RE = /[А-ЯІЇЄҐЁ]/g;
-const BOX_AND_REPLACEMENT_RE = /[\u2500-\u259F\uFFFD]/g;
+const CYRILLIC_PAIR_RE = /[а-яіїєґ]{2}/g;
+const GARBAGE_SYMBOLS_RE = /[\u0080-\u009F\u2500-\u259F\uFFFD¤¦§©¬®°±µ¶·№]/g;
 const WEIRD_CASE_MIX_RE = /[а-яіїєґ][А-ЯІЇЄҐ]|[А-ЯІЇЄҐ]{2}[а-яіїєґ]/g;
 
 /**
- * Оцінює правдоподібність декодованого кириличного тексту (для вибору між Windows-1251 та KOI8-U).
- * У KOI8-U та Windows-1251 регістри літер інвертовані, тому неправильне кодування дає
- * переважно ВЕЛИКІ літери, змішаний регістр всередині слів і псевдографіку.
+ * Оцінює правдоподібність декодованого кириличного тексту (для вибору серед
+ * Windows-1251, KOI8-U, ISO-8859-5 та IBM866).
+ * Неправильне кодування породжує інвертований регістр, псевдографіку та службові символи.
  * @param {string} text
  * @returns {number}
  */
@@ -30,9 +32,10 @@ function scoreCyrillicReadability(text) {
   const commonLower = (text.match(UK_COMMON_LOWER_RE) || []).length;
   const allLower = (text.match(CYRILLIC_LOWER_RE) || []).length;
   const allUpper = (text.match(CYRILLIC_UPPER_RE) || []).length;
-  const boxChars = (text.match(BOX_AND_REPLACEMENT_RE) || []).length;
+  const pairs = (text.match(CYRILLIC_PAIR_RE) || []).length;
+  const garbageChars = (text.match(GARBAGE_SYMBOLS_RE) || []).length;
   const weirdMix = (text.match(WEIRD_CASE_MIX_RE) || []).length;
-  return commonLower * 3 + allLower * 2 + allUpper * 0.4 - boxChars * 6 - weirdMix * 4;
+  return commonLower * 3 + allLower * 2 + pairs * 1.5 + allUpper * 0.4 - garbageChars * 6 - weirdMix * 4;
 }
 
 /**
@@ -46,8 +49,9 @@ export function stripBom(text) {
 }
 
 /**
- * Автоматично декодує байти файлу субтитрів із підтримкою UTF-8 BOM, UTF-16LE/BE BOM,
- * суворого UTF-8 та автоматичного вибору між Windows-1251 (за замовчуванням) і KOI8-U.
+ * Автоматично декодує байти файлу субтитрів із підтримкою 7 кодувань:
+ * UTF-8 BOM, UTF-16LE/BE BOM, суворого UTF-8 та автовибору серед
+ * Windows-1251 (пріоритет за замовчуванням), KOI8-U, ISO-8859-5 та IBM866.
  * @param {ArrayBuffer | Uint8Array} bufferOrBytes
  * @returns {string}
  */
@@ -74,20 +78,27 @@ export function decodeSubtitleBytes(bufferOrBytes) {
     return stripBom(new TextDecoder('utf-16be').decode(bytes));
   }
 
-  // Суворий UTF-8; якщо є невалідні байти — обираємо між Windows-1251 (надійний дефолт) та KOI8-U
+  // Суворий UTF-8; якщо є невалідні байти — обираємо найкраще з 4 кириличних кодувань (Windows-1251 — дефолт)
   try {
     return stripBom(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } catch {
-    const cp1251 = stripBom(new TextDecoder('windows-1251').decode(bytes));
-    try {
-      const koi8u = stripBom(new TextDecoder('koi8-u').decode(bytes));
-      if (scoreCyrillicReadability(koi8u) > scoreCyrillicReadability(cp1251)) {
-        return koi8u;
+    let bestText = stripBom(new TextDecoder('windows-1251').decode(bytes));
+    let bestScore = scoreCyrillicReadability(bestText);
+
+    for (const encoding of ['koi8-u', 'iso-8859-5', 'ibm866']) {
+      try {
+        const candidate = stripBom(new TextDecoder(encoding).decode(bytes));
+        const score = scoreCyrillicReadability(candidate);
+        if (score > bestScore) {
+          bestScore = score;
+          bestText = candidate;
+        }
+      } catch {
+        /* Ігноруємо кодування, недоступне у середовищі */
       }
-    } catch {
-      /* Середовище без підтримки koi8-u — залишаємо Windows-1251 */
     }
-    return cp1251;
+
+    return bestText;
   }
 }
 
@@ -718,15 +729,606 @@ export function convertMicroDvdToVtt(subText, fps = 25) {
 }
 
 /**
- * Розбирає вміст файлу субтитрів або текстів пісень (7 форматів:
- * .vtt, .srt, .ass/.ssa, .sbv, .ttml/.dfxp/.xml, .lrc, .sub) і повертає валідний WebVTT.
+ * Конвертує субтитри формату SAMI (.smi, .sami — `<SYNC Start=1000><P>...`) у валідний WebVTT.
+ * Очищає HTML-теги, декодує сутності та використовує порожні `<SYNC>` як межі завершення реплік.
+ * @param {string} samiText
+ * @returns {string}
+ */
+export function convertSamiToVtt(samiText) {
+  if (typeof samiText !== 'string') {
+    throw new Error('Порожній або некоректний вміст SAMI (.smi)');
+  }
+
+  const cleaned = stripBom(samiText)
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<head\b[\s\S]*?<\/head>/gi, '')
+    .replace(/<style\b[\s\S]*?<\/style>/gi, '')
+    .replace(/\r\n?/g, '\n')
+    .trim();
+
+  if (!cleaned) {
+    throw new Error('Файл SAMI (.smi) порожній');
+  }
+
+  const syncRegex = /<sync\b[^>]*\bstart\s*=\s*["']?(\d+)["']?[^>]*>([\s\S]*?)(?=<sync\b|<\/body\b|<\/sami\b|$)/gi;
+  const entries = [];
+
+  let match;
+  while ((match = syncRegex.exec(cleaned)) !== null) {
+    const startMs = Number(match[1]);
+    if (!Number.isFinite(startMs) || startMs < 0) continue;
+
+    const text = match[2]
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/p>/gi, '\n')
+      .replace(/<\/?[a-z0-9!:_-][^>]*>/gi, '')
+      .replace(
+        /&(?:amp|lt|gt|quot|#39|apos|nbsp);/gi,
+        (entity) => BASIC_ENTITIES[entity.toLowerCase()] ?? entity,
+      )
+      .replace(/-->/g, '--&gt;')
+      .split('\n')
+      .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+      .filter((line) => line.length > 0)
+      .join('\n');
+
+    entries.push({ startMs, text });
+  }
+
+  entries.sort((a, b) => a.startMs - b.startMs);
+
+  const cues = [];
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i];
+    if (!entry.text) continue;
+
+    let endMs = entry.startMs + 4000;
+    for (let j = i + 1; j < entries.length; j += 1) {
+      if (entries[j].startMs > entry.startMs) {
+        endMs = entries[j].startMs;
+        break;
+      }
+    }
+
+    if (endMs <= entry.startMs) continue;
+    cues.push(`${formatMsToVtt(entry.startMs)} --> ${formatMsToVtt(endMs)}\n${entry.text}`);
+  }
+
+  if (cues.length === 0) {
+    throw new Error('У файлі SAMI (.smi) не знайдено коректних реплік');
+  }
+
+  return `WEBVTT\n\n${cues.join('\n\n')}\n`;
+}
+
+/**
+ * Конвертує субтитри формату MPL2 (.txt — `[startDeci][endDeci]Рядок1|Рядок2`, десяті секунди) у WebVTT.
+ * @param {string} mpl2Text
+ * @returns {string}
+ */
+export function convertMpl2ToVtt(mpl2Text) {
+  if (typeof mpl2Text !== 'string') {
+    throw new Error('Порожній або некоректний вміст MPL2');
+  }
+
+  const cleaned = stripBom(mpl2Text).replace(/\r\n?/g, '\n').trim();
+  if (!cleaned) {
+    throw new Error('Файл MPL2 порожній');
+  }
+
+  const cues = [];
+  for (const rawLine of cleaned.split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const match = /^\[(\d+)\]\[(\d+)\](.+)$/.exec(line);
+    if (!match) continue;
+
+    const startDeci = Number(match[1]);
+    const endDeci = Number(match[2]);
+    if (!Number.isFinite(startDeci) || !Number.isFinite(endDeci) || endDeci <= startDeci) continue;
+
+    const text = match[3]
+      .split('|')
+      .map((part) => part.trim().replace(/^\/+/, '').replace(/-->/g, '--&gt;').trim())
+      .filter((part) => part.length > 0)
+      .join('\n');
+
+    if (!text) continue;
+    cues.push(`${formatMsToVtt(startDeci * 100)} --> ${formatMsToVtt(endDeci * 100)}\n${text}`);
+  }
+
+  if (cues.length === 0) {
+    throw new Error('У файлі MPL2 не знайдено коректних реплік');
+  }
+
+  return `WEBVTT\n\n${cues.join('\n\n')}\n`;
+}
+
+/**
+ * Конвертує субтитри формату SubViewer 2.0 (.sub — `00:00:01.00,00:00:05.00\nText[br]Line2`) у WebVTT.
+ * @param {string} subViewerText
+ * @returns {string}
+ */
+export function convertSubViewer2ToVtt(subViewerText) {
+  if (typeof subViewerText !== 'string') {
+    throw new Error('Порожній або некоректний вміст SubViewer 2.0');
+  }
+
+  const cleaned = stripBom(subViewerText).replace(/\r\n?/g, '\n').trim();
+  if (!cleaned) {
+    throw new Error('Файл SubViewer 2.0 порожній');
+  }
+
+  const timingRe = /^(\d{1,2}:\d{2}:\d{2}[.,]\d{1,3})\s*,\s*(\d{1,2}:\d{2}:\d{2}[.,]\d{1,3})$/;
+  const lines = cleaned.split('\n');
+  const cues = [];
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i].trim();
+    const match = timingRe.exec(line);
+    if (!match) continue;
+
+    const start = parseSrtTimestamp(match[1]);
+    const end = parseSrtTimestamp(match[2]);
+    if (!start || !end || end.ms <= start.ms) continue;
+
+    const textLines = [];
+    while (i + 1 < lines.length) {
+      const next = lines[i + 1].trim();
+      if (!next || timingRe.test(next)) break;
+      i += 1;
+      textLines.push(next);
+    }
+
+    const text = textLines
+      .join('\n')
+      .replace(/\[br\]/gi, '\n')
+      .replace(/\{[^}]*\}/g, '')
+      .replace(/-->/g, '--&gt;')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0)
+      .join('\n');
+
+    if (!text) continue;
+    cues.push(`${start.formatted} --> ${end.formatted}\n${text}`);
+  }
+
+  if (cues.length === 0) {
+    throw new Error('У файлі SubViewer 2.0 не знайдено коректних реплік');
+  }
+
+  return `WEBVTT\n\n${cues.join('\n\n')}\n`;
+}
+
+/**
+ * Конвертує субтитри формату Spruce STL (.stl — `HH:MM:SS:FF , HH:MM:SS:FF , Text`) у WebVTT.
+ * @param {string} stlText
+ * @param {number} [fps=25]
+ * @returns {string}
+ */
+export function convertSpruceStlToVtt(stlText, fps = 25) {
+  if (typeof stlText !== 'string') {
+    throw new Error('Порожній або некоректний вміст Spruce STL (.stl)');
+  }
+
+  const cleaned = stripBom(stlText).replace(/\r\n?/g, '\n').trim();
+  if (!cleaned) {
+    throw new Error('Файл Spruce STL (.stl) порожній');
+  }
+
+  const effectiveFps = Number.isFinite(Number(fps)) && Number(fps) > 0 ? Number(fps) : 25;
+  const parseStlTc = (raw) => {
+    const m = /^(\d{2}):(\d{2}):(\d{2})[:.;](\d{2})$/.exec(raw.trim());
+    if (!m) return null;
+    const h = Number(m[1]);
+    const min = Number(m[2]);
+    const s = Number(m[3]);
+    const ff = Number(m[4]);
+    if (min > 59 || s > 59) return null;
+    return Math.round(((h * 60 + min) * 60 + s) * 1000 + (ff / effectiveFps) * 1000);
+  };
+
+  const cues = [];
+  for (const rawLine of cleaned.split('\n')) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('//') || line.startsWith('$')) continue;
+
+    const match = /^(\d{2}:\d{2}:\d{2}[:.;]\d{2})\s*,\s*(\d{2}:\d{2}:\d{2}[:.;]\d{2})\s*,\s*(.+)$/.exec(line);
+    if (!match) continue;
+
+    const startMs = parseStlTc(match[1]);
+    const endMs = parseStlTc(match[2]);
+    if (startMs === null || endMs === null || endMs <= startMs) continue;
+
+    const text = match[3]
+      .replace(/\^[IBUF]/gi, '')
+      .split('|')
+      .map((part) => part.trim().replace(/-->/g, '--&gt;'))
+      .filter((part) => part.length > 0)
+      .join('\n');
+
+    if (!text) continue;
+    cues.push(`${formatMsToVtt(startMs)} --> ${formatMsToVtt(endMs)}\n${text}`);
+  }
+
+  if (cues.length === 0) {
+    throw new Error('У файлі Spruce STL (.stl) не знайдено коректних реплік');
+  }
+
+  return `WEBVTT\n\n${cues.join('\n\n')}\n`;
+}
+
+/**
+ * Конвертує субтитри формату RealText (.rt — `<Time begin="..." end="..."/>Text`) у WebVTT.
+ * @param {string} rtText
+ * @returns {string}
+ */
+export function convertRealTextToVtt(rtText) {
+  if (typeof rtText !== 'string') {
+    throw new Error('Порожній або некоректний вміст RealText (.rt)');
+  }
+
+  const cleaned = stripBom(rtText)
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/\r\n?/g, '\n')
+    .trim();
+
+  if (!cleaned) {
+    throw new Error('Файл RealText (.rt) порожній');
+  }
+
+  const parseRtTime = (raw) => {
+    if (!raw) return null;
+    const t = raw.trim();
+    if (/^\d+(?:\.\d+)?$/.test(t)) {
+      const sec = Number(t);
+      return Number.isFinite(sec) && sec >= 0 ? Math.round(sec * 1000) : null;
+    }
+    const parsed = parseTtmlTimestamp(t);
+    return parsed ? parsed.ms : null;
+  };
+
+  const getAttr = (attrs, name) => {
+    const m = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s/>]+))`, 'i').exec(attrs);
+    return m ? (m[1] ?? m[2] ?? m[3] ?? '') : '';
+  };
+
+  const timeTagRegex = /<time\b([^>]*?)\/?>([\s\S]*?)(?=<time\b|<\/window\b|$)/gi;
+  const entries = [];
+
+  let match;
+  while ((match = timeTagRegex.exec(cleaned)) !== null) {
+    const attrs = match[1];
+    const body = match[2];
+    const startMs = parseRtTime(getAttr(attrs, 'begin'));
+    if (startMs === null) continue;
+
+    const explicitEndMs = parseRtTime(getAttr(attrs, 'end'));
+    const text = body
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/?[a-z0-9!:_-][^>]*>/gi, '')
+      .replace(
+        /&(?:amp|lt|gt|quot|#39|apos|nbsp);/gi,
+        (entity) => BASIC_ENTITIES[entity.toLowerCase()] ?? entity,
+      )
+      .replace(/-->/g, '--&gt;')
+      .split('\n')
+      .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+      .filter((line) => line.length > 0)
+      .join('\n');
+
+    entries.push({ startMs, explicitEndMs, text });
+  }
+
+  entries.sort((a, b) => a.startMs - b.startMs);
+
+  const cues = [];
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i];
+    if (!entry.text) continue;
+
+    let endMs = entry.explicitEndMs;
+    if (endMs === null || endMs <= entry.startMs) {
+      endMs = entry.startMs + 4000;
+      for (let j = i + 1; j < entries.length; j += 1) {
+        if (entries[j].startMs > entry.startMs) {
+          endMs = entries[j].startMs;
+          break;
+        }
+      }
+    }
+
+    if (endMs <= entry.startMs) continue;
+    cues.push(`${formatMsToVtt(entry.startMs)} --> ${formatMsToVtt(endMs)}\n${entry.text}`);
+  }
+
+  if (cues.length === 0) {
+    throw new Error('У файлі RealText (.rt) не знайдено коректних реплік');
+  }
+
+  return `WEBVTT\n\n${cues.join('\n\n')}\n`;
+}
+
+/**
+ * Конвертує субтитри формату JACOsub (.jss — `HH:MM:SS.dd HH:MM:SS.dd Text` з `\n`) у WebVTT.
+ * @param {string} jssText
+ * @returns {string}
+ */
+export function convertJacoSubToVtt(jssText) {
+  if (typeof jssText !== 'string') {
+    throw new Error('Порожній або некоректний вміст JACOsub (.jss)');
+  }
+
+  const cleaned = stripBom(jssText).replace(/\r\n?/g, '\n').trim();
+  if (!cleaned) {
+    throw new Error('Файл JACOsub (.jss) порожній');
+  }
+
+  let timeres = 100;
+  const parseJssTime = (raw) => {
+    const m = /^(\d{1,2}:)?(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?$/.exec(raw.trim());
+    if (!m) return null;
+    const h = m[1] ? Number(m[1].slice(0, -1)) : 0;
+    const min = Number(m[2]);
+    const s = Number(m[3]);
+    if (min > 59 || s > 59) return null;
+    let fracMs = 0;
+    if (m[4]) {
+      if (timeres === 100) {
+        fracMs = Number(m[4].padEnd(3, '0').slice(0, 3));
+      } else {
+        fracMs = Math.round((Number(m[4]) / timeres) * 1000);
+      }
+    }
+    return ((h * 60 + min) * 60 + s) * 1000 + fracMs;
+  };
+
+  const cues = [];
+  for (const rawLine of cleaned.split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    if (line.startsWith('#')) {
+      const trMatch = /^#T(?:IMERES)?\s*(\d+)/i.exec(line);
+      if (trMatch) {
+        const val = Number(trMatch[1]);
+        if (Number.isFinite(val) && val > 0 && val <= 1000) {
+          timeres = val;
+        }
+      }
+      continue;
+    }
+
+    const match = /^(\d{1,2}:\d{2}(?::\d{2})?(?:\.\d{1,3})?)\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\.\d{1,3})?)\s+(.+)$/.exec(line);
+    if (!match) continue;
+
+    const startMs = parseJssTime(match[1]);
+    const endMs = parseJssTime(match[2]);
+    if (startMs === null || endMs === null || endMs <= startMs) continue;
+
+    let rawBody = match[3].trim();
+    // Пропускаємо опційну JACOsub директиву вирівнювання (напр. JLR, JC, D, RDB) перед текстом
+    rawBody = rawBody.replace(/^(?:[DJLRVBC]{1,4}|\[[^\]]+\])\s+(?=\S)/, '');
+
+    const text = rawBody
+      .replace(/\{[^}]*\}/g, '')
+      .replace(/\\[nN]/g, '\n')
+      .replace(/\\[a-zA-Z]/g, '')
+      .replace(/~/g, ' ')
+      .replace(/-->/g, '--&gt;')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0)
+      .join('\n');
+
+    if (!text) continue;
+    cues.push(`${formatMsToVtt(startMs)} --> ${formatMsToVtt(endMs)}\n${text}`);
+  }
+
+  if (cues.length === 0) {
+    throw new Error('У файлі JACOsub (.jss) не знайдено коректних реплік');
+  }
+
+  return `WEBVTT\n\n${cues.join('\n\n')}\n`;
+}
+
+const CEA608_BASIC_MAP = {
+  0x2a: 'á',
+  0x5c: 'é',
+  0x5e: 'í',
+  0x5f: 'ó',
+  0x60: 'ú',
+  0x7b: 'ç',
+  0x7c: '÷',
+  0x7d: 'Ñ',
+  0x7e: 'ñ',
+  0x7f: '█',
+};
+
+const CEA608_SPECIAL_MAP = {
+  0x30: '®',
+  0x31: '°',
+  0x32: '½',
+  0x33: '¿',
+  0x34: '™',
+  0x35: '¢',
+  0x36: '£',
+  0x37: '♪',
+  0x38: 'à',
+  0x39: ' ',
+  0x3a: 'è',
+  0x3b: 'â',
+  0x3c: 'ê',
+  0x3d: 'î',
+  0x3e: 'ô',
+  0x3f: 'û',
+};
+
+/**
+ * Конвертує телевізійні закриті субтитри Scenarist SCC (.scc — `Scenarist_SCC V1.0`) із CEA-608 у WebVTT.
+ * @param {string} sccText
+ * @returns {string}
+ */
+export function convertSccToVtt(sccText) {
+  if (typeof sccText !== 'string') {
+    throw new Error('Порожній або некоректний вміст Scenarist SCC (.scc)');
+  }
+
+  const cleaned = stripBom(sccText).replace(/\r\n?/g, '\n').trim();
+  if (!cleaned) {
+    throw new Error('Файл Scenarist SCC (.scc) порожній');
+  }
+
+  const parseSccTc = (raw) => {
+    const m = /^(\d{2}):(\d{2}):(\d{2})[:;](\d{2})$/.exec(raw.trim());
+    if (!m) return null;
+    const h = Number(m[1]);
+    const min = Number(m[2]);
+    const s = Number(m[3]);
+    const ff = Number(m[4]);
+    if (min > 59 || s > 59) return null;
+    return Math.round(((h * 60 + min) * 60 + s) * 1000 + (ff / 30) * 1000);
+  };
+
+  const events = [];
+  for (const rawLine of cleaned.split('\n')) {
+    const line = rawLine.trim();
+    if (!line || /^Scenarist_SCC/i.test(line)) continue;
+
+    const match = /^(\d{2}:\d{2}:\d{2}[:;]\d{2})\s+(.+)$/.exec(line);
+    if (!match) continue;
+
+    const startMs = parseSccTc(match[1]);
+    if (startMs === null) continue;
+
+    const tokens = match[2].trim().split(/\s+/);
+    let out = '';
+    let prevControl = '';
+    let isEraseOnly = false;
+    let hasText = false;
+
+    for (const token of tokens) {
+      if (!/^[0-9a-f]{4}$/i.test(token)) continue;
+      const word = parseInt(token, 16);
+      const b1 = (word >> 8) & 0x7f;
+      const b2 = word & 0x7f;
+
+      if (b1 === 0 && b2 === 0) continue;
+
+      // Керуючі коди CEA-608 (0x10..0x1f)
+      if (b1 >= 0x10 && b1 <= 0x1f) {
+        const pairKey = `${b1.toString(16)}:${b2.toString(16)}`;
+        if (pairKey === prevControl) {
+          prevControl = '';
+          continue;
+        }
+        prevControl = pairKey;
+
+        // Спецсимволи CEA-608 (0x11 0x30..0x3f або канал 2: 0x19 0x30..0x3f)
+        if ((b1 === 0x11 || b1 === 0x19) && b2 >= 0x30 && b2 <= 0x3f) {
+          const special = CEA608_SPECIAL_MAP[b2];
+          if (special) {
+            out += special;
+            hasText = true;
+          }
+          continue;
+        }
+
+        // EDM (Erase Displayed Memory: 0x14 0x2c / 0x1c 0x2c)
+        if ((b1 === 0x14 || b1 === 0x1c) && b2 === 0x2c) {
+          if (!hasText) isEraseOnly = true;
+          continue;
+        }
+
+        // CR (0x14 0x2d) або PAC row positioning (0x11..0x17 з b2 >= 0x40) -> перенос рядка
+        if (((b1 === 0x14 || b1 === 0x1c) && b2 === 0x2d) || (b2 >= 0x40 && b2 <= 0x7f)) {
+          if (out.length > 0 && !out.endsWith('\n')) {
+            out += '\n';
+          }
+        }
+        continue;
+      }
+
+      prevControl = '';
+      for (const byte of [b1, b2]) {
+        if (byte >= 0x20 && byte <= 0x7f) {
+          out += CEA608_BASIC_MAP[byte] ?? String.fromCharCode(byte);
+          hasText = true;
+        }
+      }
+    }
+
+    const text = out
+      .replace(/-->/g, '--&gt;')
+      .split('\n')
+      .map((l) => l.replace(/[ \t]+/g, ' ').trim())
+      .filter((l) => l.length > 0)
+      .join('\n');
+
+    if (text) {
+      events.push({ startMs, text });
+    } else if (isEraseOnly) {
+      events.push({ startMs, text: '' });
+    }
+  }
+
+  events.sort((a, b) => a.startMs - b.startMs);
+
+  const cues = [];
+  for (let i = 0; i < events.length; i += 1) {
+    const ev = events[i];
+    if (!ev.text) continue;
+
+    let endMs = ev.startMs + 4000;
+    for (let j = i + 1; j < events.length; j += 1) {
+      if (events[j].startMs > ev.startMs) {
+        endMs = events[j].startMs;
+        break;
+      }
+    }
+    if (endMs <= ev.startMs) continue;
+    cues.push(`${formatMsToVtt(ev.startMs)} --> ${formatMsToVtt(endMs)}\n${ev.text}`);
+  }
+
+  if (cues.length === 0) {
+    throw new Error('У файлі Scenarist SCC (.scc) не знайдено коректних реплік');
+  }
+
+  return `WEBVTT\n\n${cues.join('\n\n')}\n`;
+}
+
+/**
+ * Розбирає вміст файлу субтитрів або текстів пісень (14 форматів:
+ * .vtt, .srt, .ass/.ssa, .sbv, .ttml/.dfxp/.xml, .lrc, .sub [MicroDVD + SubViewer 2.0],
+ * .smi/.sami, .txt [MPL2], .stl, .rt, .jss, .scc) і повертає валідний WebVTT.
  * @param {string} content
  * @param {string} [filename]
- * @returns {{ vttContent: string, format: 'vtt' | 'srt' | 'ass' | 'sbv' | 'ttml' | 'lrc' | 'sub' }}
+ * @returns {{ vttContent: string, format: 'vtt' | 'srt' | 'ass' | 'sbv' | 'ttml' | 'lrc' | 'sub' | 'subviewer' | 'sami' | 'mpl2' | 'stl' | 'rt' | 'jss' | 'scc' }}
  */
 export function parseSubtitleFileContent(content, filename = '') {
   const lower = String(filename || '').toLowerCase();
   const trimmed = stripBom(String(content || '')).trim();
+
+  if (lower.endsWith('.smi') || lower.endsWith('.sami')) {
+    return { vttContent: convertSamiToVtt(trimmed), format: 'sami' };
+  }
+
+  if (lower.endsWith('.stl')) {
+    return { vttContent: convertSpruceStlToVtt(trimmed), format: 'stl' };
+  }
+
+  if (lower.endsWith('.rt')) {
+    return { vttContent: convertRealTextToVtt(trimmed), format: 'rt' };
+  }
+
+  if (lower.endsWith('.jss')) {
+    return { vttContent: convertJacoSubToVtt(trimmed), format: 'jss' };
+  }
+
+  if (lower.endsWith('.scc')) {
+    return { vttContent: convertSccToVtt(trimmed), format: 'scc' };
+  }
 
   if (lower.endsWith('.ttml') || lower.endsWith('.dfxp') || lower.endsWith('.xml')) {
     return { vttContent: convertTtmlToVtt(trimmed), format: 'ttml' };
@@ -737,7 +1339,22 @@ export function parseSubtitleFileContent(content, filename = '') {
   }
 
   if (lower.endsWith('.sub')) {
-    return { vttContent: convertMicroDvdToVtt(trimmed), format: 'sub' };
+    // Авторозрізнення MicroDVD ({start}{end}) та SubViewer 2.0 (HH:MM:SS.cc,HH:MM:SS.cc)
+    if (/^\{\d+\}\{\d+\}/m.test(trimmed)) {
+      return { vttContent: convertMicroDvdToVtt(trimmed), format: 'sub' };
+    }
+    if (/^\d{1,2}:\d{2}:\d{2}[.,]\d{1,3}\s*,\s*\d{1,2}:\d{2}:\d{2}[.,]\d{1,3}/m.test(trimmed)) {
+      return { vttContent: convertSubViewer2ToVtt(trimmed), format: 'subviewer' };
+    }
+    try {
+      return { vttContent: convertMicroDvdToVtt(trimmed), format: 'sub' };
+    } catch {
+      return { vttContent: convertSubViewer2ToVtt(trimmed), format: 'subviewer' };
+    }
+  }
+
+  if (lower.endsWith('.txt') && /^\[\d+\]\[\d+\]/m.test(trimmed)) {
+    return { vttContent: convertMpl2ToVtt(trimmed), format: 'mpl2' };
   }
 
   if (lower.endsWith('.ass') || lower.endsWith('.ssa')) {
@@ -760,20 +1377,41 @@ export function parseSubtitleFileContent(content, filename = '') {
   if (VTT_HEADER_PATTERN.test(trimmed)) {
     return { vttContent: normalizeVtt(trimmed), format: 'vtt' };
   }
+  if (/^Scenarist_SCC/im.test(trimmed)) {
+    return { vttContent: convertSccToVtt(trimmed), format: 'scc' };
+  }
+  if (/<sami\b|<sync\b[^>]*\bstart\s*=/i.test(trimmed)) {
+    return { vttContent: convertSamiToVtt(trimmed), format: 'sami' };
+  }
+  if (/<time\b[^>]*\bbegin\s*=/i.test(trimmed)) {
+    return { vttContent: convertRealTextToVtt(trimmed), format: 'rt' };
+  }
   if (/<tt\b/i.test(trimmed) || /<p\b[^>]*\bbegin\s*=/i.test(trimmed)) {
     return { vttContent: convertTtmlToVtt(trimmed), format: 'ttml' };
   }
   if (/^\[Script Info\]/im.test(trimmed) || /^Dialogue\s*:/im.test(trimmed)) {
     return { vttContent: convertAssToVtt(trimmed), format: 'ass' };
   }
+  if (/^\[\d+\]\[\d+\]/m.test(trimmed)) {
+    return { vttContent: convertMpl2ToVtt(trimmed), format: 'mpl2' };
+  }
   if (/^\{\d+\}\{\d+\}/m.test(trimmed)) {
     return { vttContent: convertMicroDvdToVtt(trimmed), format: 'sub' };
+  }
+  if (/^\d{2}:\d{2}:\d{2}[:.;]\d{2}\s*,\s*\d{2}:\d{2}:\d{2}[:.;]\d{2}\s*,/m.test(trimmed)) {
+    return { vttContent: convertSpruceStlToVtt(trimmed), format: 'stl' };
   }
   if (/^\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]/m.test(trimmed)) {
     return { vttContent: convertLrcToVtt(trimmed), format: 'lrc' };
   }
+  if (/^\[INFORMATION\]/im.test(trimmed) || /\[br\]/i.test(trimmed)) {
+    return { vttContent: convertSubViewer2ToVtt(trimmed), format: 'subviewer' };
+  }
   if (/^\d{1,3}:\d{2}:\d{2}\.\d{1,3},\d{1,3}:\d{2}:\d{2}\.\d{1,3}/m.test(trimmed)) {
     return { vttContent: convertSbvToVtt(trimmed), format: 'sbv' };
+  }
+  if (/^\d{1,2}:\d{2}:\d{2}(?:\.\d{1,3})?\s+\d{1,2}:\d{2}:\d{2}(?:\.\d{1,3})?\s+\S/m.test(trimmed)) {
+    return { vttContent: convertJacoSubToVtt(trimmed), format: 'jss' };
   }
 
   return { vttContent: convertSrtToVtt(trimmed), format: 'srt' };

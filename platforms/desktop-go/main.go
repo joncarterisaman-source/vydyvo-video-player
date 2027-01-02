@@ -43,26 +43,47 @@ var mimeTypes = map[string]string{
 	".mp4":         "video/mp4",
 	".m4v":         "video/mp4",
 	".mov":         "video/quicktime",
+	".qt":          "video/quicktime",
 	".mkv":         "video/x-matroska",
+	".mk3d":        "video/x-matroska",
 	".webm":        "video/webm",
 	".ogg":         "video/ogg",
 	".ogv":         "video/ogg",
+	".ogm":         "video/ogg",
 	".m3u8":        "application/vnd.apple.mpegurl",
 	".mpd":         "application/dash+xml",
 	".m4s":         "video/iso.segment",
 	".flv":         "video/x-flv",
+	".f4v":         "video/x-f4v",
 	".ts":          "video/mp2t",
 	".m2ts":        "video/mp2t",
+	".mts":         "video/mp2t",
 	".avi":         "video/x-msvideo",
+	".divx":        "video/x-msvideo",
+	".xvid":        "video/x-msvideo",
 	".wmv":         "video/x-ms-wmv",
+	".asf":         "video/x-ms-asf",
 	".vob":         "video/mpeg",
 	".mpg":         "video/mpeg",
 	".mpeg":        "video/mpeg",
-	".divx":        "video/x-msvideo",
+	".m2v":         "video/mpeg",
+	".mpe":         "video/mpeg",
+	".mpv":         "video/mpeg",
 	".3gp":         "video/3gpp",
+	".3g2":         "video/3gpp2",
+	".rm":          "application/vnd.rn-realmedia",
 	".rmvb":        "application/vnd.rn-realmedia-vbr",
+	".mxf":         "application/mxf",
+	".dv":          "video/x-dv",
+	".wtv":         "video/x-ms-wtv",
+	".dvr-ms":      "video/x-ms-dvr",
+	".amv":         "video/x-amv",
 	".m3u":         "audio/x-mpegurl",
 	".xspf":        "application/xspf+xml",
+	".pls":         "audio/x-scpls",
+	".asx":         "video/x-ms-asf",
+	".wpl":         "application/vnd.ms-wpl",
+	".cue":         "application/x-cue; charset=utf-8",
 	".vtt":         "text/vtt; charset=utf-8",
 	".srt":         "text/plain; charset=utf-8",
 	".ass":         "text/plain; charset=utf-8",
@@ -72,31 +93,101 @@ var mimeTypes = map[string]string{
 	".dfxp":        "application/ttml+xml; charset=utf-8",
 	".lrc":         "text/plain; charset=utf-8",
 	".sub":         "text/plain; charset=utf-8",
+	".smi":         "application/smil+xml; charset=utf-8",
+	".sami":        "application/smil+xml; charset=utf-8",
+	".stl":         "text/plain; charset=utf-8",
+	".rt":          "text/vnd.rn-realtext; charset=utf-8",
+	".jss":         "text/plain; charset=utf-8",
+	".scc":         "text/plain; charset=utf-8",
+	".mpl":         "text/plain; charset=utf-8",
+	".txt":         "text/plain; charset=utf-8",
 	".mp3":         "audio/mpeg",
 	".flac":        "audio/flac",
 	".wav":         "audio/wav",
 	".m4a":         "audio/mp4",
+	".m4b":         "audio/mp4",
+	".m4r":         "audio/mp4",
+	".aac":         "audio/aac",
 	".opus":        "audio/opus",
+	".oga":         "audio/ogg",
+	".spx":         "audio/ogg",
+	".wma":         "audio/x-ms-wma",
+	".aiff":        "audio/aiff",
+	".aif":         "audio/aiff",
+	".alac":        "audio/mp4",
+	".ape":         "audio/x-ape",
+	".wv":          "audio/wavpack",
+	".ac3":         "audio/ac3",
+	".eac3":        "audio/eac3",
+	".dts":         "audio/vnd.dts",
+	".amr":         "audio/amr",
+	".awb":         "audio/amr-wb",
+	".caf":         "audio/x-caf",
+	".mka":         "audio/x-matroska",
+	".dsf":         "audio/x-dsf",
+	".dff":         "audio/x-dff",
+	".mpc":         "audio/x-musepack",
+	".tta":         "audio/x-tta",
+	".tak":         "audio/x-tak",
 	".jpg":         "image/jpeg",
 	".jpeg":        "image/jpeg",
 	".png":         "image/png",
 	".svg":         "image/svg+xml",
 	".ico":         "image/x-icon",
+	".webp":        "image/webp",
 }
 
-var transcodeExts = map[string]bool{
-	".avi":  true,
-	".wmv":  true,
-	".vob":  true,
-	".rmvb": true,
-	".mpg":  true,
-	".mpeg": true,
-	".divx": true,
-	".3gp":  true,
+var videoTranscodeExts = map[string]bool{
+	".avi":    true,
+	".wmv":    true,
+	".asf":    true,
+	".vob":    true,
+	".rm":     true,
+	".rmvb":   true,
+	".mpg":    true,
+	".mpeg":   true,
+	".m2v":    true,
+	".mpe":    true,
+	".mpv":    true,
+	".divx":   true,
+	".xvid":   true,
+	".3gp":    true,
+	".3g2":    true,
+	".mxf":    true,
+	".dv":     true,
+	".wtv":    true,
+	".dvr-ms": true,
+	".ogm":    true,
+	".f4v":    true,
+	".amv":    true,
 }
 
-func needsTranscode(filePath string) bool {
-	return transcodeExts[strings.ToLower(filepath.Ext(filePath))]
+var audioTranscodeExts = map[string]bool{
+	".wma":  true,
+	".ape":  true,
+	".wv":   true,
+	".ac3":  true,
+	".eac3": true,
+	".dts":  true,
+	".amr":  true,
+	".awb":  true,
+	".caf":  true,
+	".aiff": true,
+	".aif":  true,
+	".dsf":  true,
+	".dff":  true,
+	".mpc":  true,
+	".tta":  true,
+	".tak":  true,
+}
+
+func isAudioTranscode(filePath string) bool {
+	return audioTranscodeExts[strings.ToLower(filepath.Ext(filePath))]
+}
+
+func isTranscodeNeeded(filePath string) bool {
+	ext := strings.ToLower(filepath.Ext(filePath))
+	return videoTranscodeExts[ext] || audioTranscodeExts[ext]
 }
 
 type activityStreamWriter struct {
@@ -235,7 +326,7 @@ func newWebHandler(webFS fs.FS, externals *externalRegistry, lastActivity *atomi
 			return
 		}
 
-		// Потоковий локальний транскодинг екзотичних контейнерів (.avi/.wmv/.vob/.rmvb/.mpg/.mpeg/.divx/.3gp) через системний ffmpeg
+		// Потоковий локальний транскодинг екзотичних відео- та аудіоконтейнерів (або MKV з AC-3/DTS) через системний ffmpeg
 		if strings.HasPrefix(r.URL.Path, "/__transcode/") {
 			rest := strings.TrimPrefix(r.URL.Path, "/__transcode/")
 			id := strings.SplitN(rest, "/", 2)[0]
@@ -255,7 +346,12 @@ func newWebHandler(webFS fs.FS, externals *externalRegistry, lastActivity *atomi
 				return
 			}
 
-			w.Header().Set("Content-Type", "video/mp4")
+			audioOnly := isAudioTranscode(filePath)
+			if audioOnly {
+				w.Header().Set("Content-Type", "audio/mp4")
+			} else {
+				w.Header().Set("Content-Type", "video/mp4")
+			}
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			if r.Method == http.MethodHead {
@@ -266,20 +362,36 @@ func newWebHandler(webFS fs.FS, externals *externalRegistry, lastActivity *atomi
 			ctx, cancel := context.WithCancel(r.Context())
 			defer cancel()
 
-			cmd := exec.CommandContext(
-				ctx,
-				ffmpegPath,
-				"-hide_banner",
-				"-loglevel", "error",
-				"-i", filePath,
-				"-c:v", "libx264",
-				"-preset", "ultrafast",
-				"-pix_fmt", "yuv420p",
-				"-c:a", "aac",
-				"-movflags", "frag_keyframe+empty_moov",
-				"-f", "mp4",
-				"pipe:1",
-			)
+			var ffmpegArgs []string
+			if audioOnly {
+				ffmpegArgs = []string{
+					"-hide_banner",
+					"-loglevel", "error",
+					"-i", filePath,
+					"-vn",
+					"-c:a", "aac",
+					"-b:a", "160k",
+					"-movflags", "frag_keyframe+empty_moov",
+					"-f", "mp4",
+					"pipe:1",
+				}
+			} else {
+				ffmpegArgs = []string{
+					"-hide_banner",
+					"-loglevel", "error",
+					"-i", filePath,
+					"-c:v", "libx264",
+					"-preset", "ultrafast",
+					"-pix_fmt", "yuv420p",
+					"-c:a", "aac",
+					"-b:a", "160k",
+					"-movflags", "frag_keyframe+empty_moov",
+					"-f", "mp4",
+					"pipe:1",
+				}
+			}
+
+			cmd := exec.CommandContext(ctx, ffmpegPath, ffmpegArgs...)
 			cmd.Stderr = io.Discard
 
 			stdout, err := cmd.StdoutPipe()
@@ -597,6 +709,7 @@ func main() {
 	hasFFmpeg := ffmpegAvailable == nil
 	var initialOpenPath string
 	var initialOpenTitle string
+	var initialTranscodePath string
 	for _, rawArg := range flag.Args() {
 		normalized := normalizeCLIFilePath(rawArg)
 		if normalized == "" {
@@ -604,7 +717,10 @@ func main() {
 		}
 		if id, title, regErr := externals.register(normalized); regErr == nil {
 			if initialOpenPath == "" {
-				if hasFFmpeg && needsTranscode(normalized) {
+				if hasFFmpeg {
+					initialTranscodePath = "/__transcode/" + id
+				}
+				if hasFFmpeg && isTranscodeNeeded(normalized) {
 					initialOpenPath = "/__transcode/" + id
 				} else {
 					initialOpenPath = "/__external/" + id
@@ -645,6 +761,9 @@ func main() {
 		q := url.Values{}
 		q.Set("open", initialOpenPath)
 		q.Set("title", initialOpenTitle)
+		if initialTranscodePath != "" {
+			q.Set("transcode", initialTranscodePath)
+		}
 		launchURL = baseURL + "/?" + q.Encode()
 	}
 

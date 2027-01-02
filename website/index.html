@@ -4,13 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Видиво — Український кросплатформенний відеоплеєр</title>
-  <meta name="description" content="Видиво v1.3.0 — сучасний український відео- та аудіоплеєр із відкритим кодом для iPhone 11, iPad, Android, macOS, Windows, Linux, ChromeOS та Smart TV. Потоки HLS (.m3u8), MPEG-DASH (.mpd), FLV/MPEG-TS, MP4/WebM/MKV/MOV/AVI, 7 форматів субтитрів + тексти LRC, плейлисти M3U/XSPF та аудіорежим MP3/FLAC/Opus.">
+  <meta name="description" content="Видиво v1.4.0 — український кросплатформенний медіаплеєр із відкритим кодом: 40+ відеоформатів, 25+ аудіоформатів, 4 потокові протоколи (HLS, MPEG-DASH, FLV, MPEG-TS), 14 форматів субтитрів і текстів із 7 кодуваннями, 5 форматів плейлистів та on-the-fly FFmpeg-транскодер на Windows, Linux і macOS.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#111315" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#F6F4EF" media="(prefers-color-scheme: light)">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Видиво — Український відеоплеєр для всіх платформ">
-  <meta property="og:description" content="Вільний український відеоплеєр для iPhone 11, iPad, macOS, Android, Windows, Linux, ChromeOS і Smart TV. Без реклами, без трекінгу, повністю українською.">
+  <meta property="og:title" content="Видиво — Український відеоплеєр для всіх платформ і форматів">
+  <meta property="og:description" content="Вільний український медіаплеєр для iPhone 11, iPad, macOS, Android, Windows, Linux, ChromeOS і Smart TV: 40+ відео, 25+ аудіо, 14 субтитрів, 5 плейлистів і FFmpeg-транскодер.">
   <meta property="og:image" content="https://joncarterisaman-source.github.io/vydyvo-video-player/proof/01-desktop-dark-playing.png">
   <link rel="icon" type="image/svg+xml" href="../icons/favicon.svg">
   <link rel="apple-touch-icon" sizes="180x180" href="../icons/apple-touch-icon-180.png">
@@ -59,7 +59,7 @@
         <p class="eyebrow" data-i18n="heroEyebrow">Відкритий код · Без реклами · 100% українською</p>
         <h1 data-i18n="heroTitle">Український відеоплеєр для кожного вашого екрана</h1>
         <p class="hero-lead" data-i18n="heroLead">
-          «Видиво» v1.3 працює однаково чисто на iPhone 11, iPad, macOS (Apple Silicon та Intel), Android, Windows, Linux, ChromeOS і Smart TV. Підтримка HLS (.m3u8), MPEG-DASH (.mpd), FLV/MPEG-TS, MP4/WebM/MKV/MOV/AVI, аудіо MP3/FLAC/Opus, 7 форматів субтитрів + тексти LRC, плейлистів M3U/XSPF, автовизначення Windows-1251 та WCAG 2.1 AA.
+          «Видиво» v1.4 — «Усі існуючі формати» на iPhone 11, iPad, macOS (M1–M4 та Intel), Android, Windows, Linux, ChromeOS і Smart TV. 40+ відеоформатів, 25+ аудіоформатів, 4 потокові протоколи (HLS, MPEG-DASH, FLV, MPEG-TS), 14 форматів субтитрів і текстів із 7 кодуваннями, 5 форматів плейлистів та on-the-fly FFmpeg-транскодер на Windows, Linux і macOS.
         </p>
 
         <div class="hero-download-center">
@@ -156,7 +156,7 @@
             <h3 data-i18n="cardMacTitle">macOS (Apple Silicon M1–M4 та Intel)</h3>
             <p class="platform-meta">macOS 12+ · Apple Silicon arm64 &amp; Intel x64</p>
             <p data-i18n="cardMacDesc">
-              Автономний нативний бінарник Go для Mac M1–M4 та Intel із запуском в окремому вікні або через Safari, підтримкою Electron (.dmg/.zip) та локальним ffmpeg-транскодингом екзотичних .avi/.wmv/.vob на льоту.
+              Автономний бінарник Go та Electron (.dmg/.zip) для Mac M1–M4 й Intel із вбудованим on-the-fly FFmpeg-транскодером для рідкісних відео (AVI/WMV/VOB/RMVB/MXF) та аудіо (WMA/APE/AC-3/DTS/AIFF/DSF).
             </p>
             <div class="card-actions">
               <a href="https://github.com/joncarterisaman-source/vydyvo-video-player/releases/latest" class="btn btn-primary" target="_blank" rel="noopener" data-i18n="cardDownloadMac">Завантажити macOS</a>
@@ -167,7 +167,7 @@
             <h3>Windows</h3>
             <p class="platform-meta">Windows 10 / 11 · x64 &amp; ARM64</p>
             <p data-i18n="cardWinDesc">
-              Український інсталятор NSIS, портативна версія Electron і надлегкий автономний GUI-файл Go (~14 МБ) без консольного вікна. Асоціації файлів і локальний ffmpeg-транскодинг AVI/WMV/VOB.
+              Український інсталятор NSIS, портативна версія Electron і надлегкий автономний GUI-файл Go (~14 МБ) без консольного вікна. Асоціації 65+ форматів і on-the-fly FFmpeg-транскодер для AVI/WMV/VOB/MKV (AC-3/DTS).
             </p>
             <div class="card-actions">
               <a href="https://github.com/joncarterisaman-source/vydyvo-video-player/releases/latest" class="btn btn-primary" target="_blank" rel="noopener" data-i18n="cardDownloadWin">Завантажити .EXE</a>
@@ -178,7 +178,7 @@
             <h3>Linux</h3>
             <p class="platform-meta">AppImage · .deb · Static Go (x64 &amp; ARM64)</p>
             <p data-i18n="cardLinuxDesc">
-              Готові пакети AppImage та .deb для Ubuntu/Debian, статичний бінарник Go для будь-якого дистрибутива, ярлик .desktop, запуск з CLI, транскодинг ffmpeg та повна сумісність із MP4/WebM/MKV.
+              Готові пакети AppImage та .deb для Ubuntu/Debian, статичний бінарник Go для будь-якого дистрибутива, ярлик .desktop на 65+ форматів, CLI-запуск та on-the-fly FFmpeg-транскодер для відео й аудіо.
             </p>
             <div class="card-actions">
               <a href="https://github.com/joncarterisaman-source/vydyvo-video-player/releases/latest" class="btn btn-primary" target="_blank" rel="noopener" data-i18n="cardDownloadLinux">Завантажити Linux</a>
@@ -189,7 +189,7 @@
             <h3 data-i18n="cardWebTitle">Веб-браузер, ChromeOS та Smart TV</h3>
             <p class="platform-meta">PWA · ChromeOS · Android TV · Tizen / webOS</p>
             <p data-i18n="cardWebDesc">
-              Працює миттєво без встановлення у браузерах, на Chromebook і Smart TV. Локальні відео MP4/WebM/MKV/MOV/AVI, потоки HLS/DASH/FLV, плейлисти M3U/XSPF і субтитри обробляються виключно на вашому пристрої.
+              Працює миттєво без встановлення у браузерах, на Chromebook і Smart TV. 40+ відеоформатів, 25+ аудіоформатів, потоки HLS/DASH/FLV/TS, 5 форматів плейлистів і 14 форматів субтитрів обробляються локально на пристрої.
             </p>
             <div class="card-actions">
               <a href="../index.html" class="btn btn-primary" data-i18n="openPlayer">Відкрити плеєр</a>
@@ -208,16 +208,16 @@
 
         <div class="feature-grid">
           <div class="feature-item">
-            <h3 data-i18n="feat1Title">7 форматів субтитрів, тексти LRC і Windows-1251</h3>
-            <p data-i18n="feat1Desc">Підтримка .vtt, .srt, .ass/.ssa, .sbv, .ttml/.dfxp та .sub плюс синхронізовані тексти пісень .lrc із автовизначенням кирилиці Windows-1251/UTF-8, зсувом таймінгу (±с) і контрастом до 19.34:1.</p>
+            <h3 data-i18n="feat1Title">14 форматів субтитрів і текстів із 7 кодуваннями</h3>
+            <p data-i18n="feat1Desc">Підтримка .vtt, .srt, .ass, .ssa, .sbv, .ttml, .sub, .lrc, .smi, .stl, .rt, .jss, .scc та MPL2 з автовизначенням 7 кодувань (UTF-8/UTF-16/Windows-1251/KOI8-U тощо), зсувом таймінгу й контрастом до 19.34:1.</p>
           </div>
           <div class="feature-item">
-            <h3 data-i18n="feat2Title">HLS (.m3u8), MPEG-DASH (.mpd) і FLV / MPEG-TS</h3>
-            <p data-i18n="feat2Desc">Адаптивне потокове відео HLS (.m3u8), MPEG-DASH (.mpd / .m4s) і FLV/MPEG-TS із вибором якості, а також локальні контейнери MP4/WebM/MKV/MOV/AVI (із автотранскодингом ffmpeg у десктоп-версії).</p>
+            <h3 data-i18n="feat2Title">40+ відеоформатів, 4 протоколи та FFmpeg-транскодер</h3>
+            <p data-i18n="feat2Desc">4 потокові протоколи (HLS, MPEG-DASH, FLV, MPEG-TS) і 40+ відеоформатів (MP4, WebM, MKV, MOV, AVI, WMV, ASF, VOB, MPG, RMVB, 3GP, MXF) із автоматичним on-the-fly FFmpeg-транскодером на Windows, Linux і macOS.</p>
           </div>
           <div class="feature-item">
-            <h3 data-i18n="feat3Title">Аудіорежим (MP3/FLAC/Opus) і плейлисти M3U/XSPF</h3>
-            <p data-i18n="feat3Desc">Слухайте музику й подкасти у .mp3, .flac, .wav, .m4a, .opus із текстами LRC, відкривайте плейлисти .m3u/.m3u8/.xspf, ставте закладки таймкодів, регулюйте швидкість і A–B повтор.</p>
+            <h3 data-i18n="feat3Title">25+ аудіоформатів і 5 форматів плейлистів</h3>
+            <p data-i18n="feat3Desc">MP3, FLAC, Opus, WAV, M4A, AAC, ALAC, WMA, AIFF, APE, WavPack, AC-3, DTS, DSF/DFF із текстами LRC, а також 5 форматів плейлистів (.m3u, .xspf, .pls, .asx/.wpl, .cue), закладки таймкодів і A–B повтор.</p>
           </div>
           <div class="feature-item">
             <h3 data-i18n="feat4Title">Співвідношення сторін і корекція зображення</h3>

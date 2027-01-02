@@ -77,6 +77,30 @@
                 <data
                     android:mimeType="application/xspf+xml"
                     android:scheme="file" />
+                <data
+                    android:mimeType="audio/x-scpls"
+                    android:scheme="content" />
+                <data
+                    android:mimeType="audio/x-scpls"
+                    android:scheme="file" />
+                <data
+                    android:mimeType="video/x-ms-asf"
+                    android:scheme="content" />
+                <data
+                    android:mimeType="video/x-ms-asf"
+                    android:scheme="file" />
+                <data
+                    android:mimeType="application/vnd.ms-wpl"
+                    android:scheme="content" />
+                <data
+                    android:mimeType="application/vnd.ms-wpl"
+                    android:scheme="file" />
+                <data
+                    android:mimeType="application/x-cue"
+                    android:scheme="content" />
+                <data
+                    android:mimeType="application/x-cue"
+                    android:scheme="file" />
             </intent-filter>
 
             <intent-filter>
@@ -90,6 +114,10 @@
                 <data android:mimeType="video/x-flv" />
                 <data android:mimeType="audio/x-mpegurl" />
                 <data android:mimeType="application/xspf+xml" />
+                <data android:mimeType="audio/x-scpls" />
+                <data android:mimeType="video/x-ms-asf" />
+                <data android:mimeType="application/vnd.ms-wpl" />
+                <data android:mimeType="application/x-cue" />
             </intent-filter>
 
             <intent-filter>
@@ -103,6 +131,10 @@
                 <data android:mimeType="video/x-flv" />
                 <data android:mimeType="audio/x-mpegurl" />
                 <data android:mimeType="application/xspf+xml" />
+                <data android:mimeType="audio/x-scpls" />
+                <data android:mimeType="video/x-ms-asf" />
+                <data android:mimeType="application/vnd.ms-wpl" />
+                <data android:mimeType="application/x-cue" />
             </intent-filter>
         </activity>
 

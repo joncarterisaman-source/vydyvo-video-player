@@ -11,11 +11,32 @@ import {
   parseTimecode,
 } from '../src/utils/time.js';
 import {
+  AUDIO_EXTENSIONS,
+  PLAYLIST_EXTENSIONS,
+  SUBTITLE_EXTENSIONS,
+  TRANSCODE_RECOMMENDED_EXTS,
+  VIDEO_EXTENSIONS,
+  isAudioExtension,
+  isCueExtension,
+  isMediaExtension,
+  isPlaylistImportExtension,
+  isSubtitleExtension,
+  isTranscodeRecommended,
+  stripMediaExtension,
+} from '../src/utils/formats.js';
+import {
   convertAssToVtt,
+  convertJacoSubToVtt,
   convertLrcToVtt,
   convertMicroDvdToVtt,
+  convertMpl2ToVtt,
+  convertRealTextToVtt,
+  convertSamiToVtt,
   convertSbvToVtt,
+  convertSccToVtt,
+  convertSpruceStlToVtt,
   convertSrtToVtt,
+  convertSubViewer2ToVtt,
   convertTtmlToVtt,
   decodeSubtitleBytes,
   getOffsetActiveCues,
@@ -24,7 +45,13 @@ import {
   sanitizeCueText,
   stripBom,
 } from '../src/utils/subtitles.js';
-import { parseM3uPlaylist, parseXspfPlaylist } from '../src/utils/playlists.js';
+import {
+  parseAsxWplPlaylist,
+  parseCueSheet,
+  parseM3uPlaylist,
+  parsePlsPlaylist,
+  parseXspfPlaylist,
+} from '../src/utils/playlists.js';
 import { deriveTitleFromUrl, validateVideoUrl } from '../src/utils/url-validator.js';
 import { createStorage } from '../src/utils/storage.js';
 import {
@@ -639,7 +666,8 @@ test('controller.js + subtitles.js + store.js (v1.2.0): isHlsSource, subtitleOff
   assert.equal(detectMediaFormat({ src: 'media/carpathians-dawn.mp4' }), 'MP4');
   assert.equal(detectMediaFormat({ src: 'media/carpathians-dawn.webm' }), 'WebM');
   assert.equal(detectMediaFormat({ fileName: 'movie.mkv', src: 'blob:http://localhost/1' }), 'MKV');
-  assert.equal(detectMediaFormat({ fileName: 'sample-ambient.mp3', src: 'blob:http://localhost/2' }), 'Аудіо');
+  assert.equal(detectMediaFormat({ fileName: 'sample-ambient.mp3', src: 'blob:http://localhost/2' }), 'MP3');
+  assert.equal(detectMediaFormat({ isAudio: true, src: 'blob:http://localhost/unknown' }), 'Аудіо');
 
   // Збереження subtitleOffset, візуальних налаштувань і редагування нотатки закладки у store
   const memMap = new Map();
@@ -847,4 +875,275 @@ test('controller.js + store.js (v1.3.0): isDashSource, isFlvSource, isMpegTsSour
   assert.equal(imported[0].sourceLabel, 'Плейлист');
   assert.equal(imported[0].sourceType, 'url');
   assert.equal(imported[1].sourceType, 'local');
+});
+
+// === v1.4.0: «Усі існуючі формати» — formats.js, 14 форматів субтитрів + 7 кодувань, PLS/ASX/WPL/CUE ===
+test('formats.js (v1.4.0): єдиний реєстр (40+ відео, 25+ аудіо, 14 субтитрів, 5 плейлистів + CUE) та detectMediaFormat', () => {
+  assert.ok(VIDEO_EXTENSIONS.length >= 40, `Очікувалось >= 40 відеоформатів, є ${VIDEO_EXTENSIONS.length}`);
+  assert.ok(AUDIO_EXTENSIONS.length >= 25, `Очікувалось >= 25 аудіоформатів, є ${AUDIO_EXTENSIONS.length}`);
+  assert.ok(SUBTITLE_EXTENSIONS.length >= 16, `Очікувалось >= 16 розширень субтитрів, є ${SUBTITLE_EXTENSIONS.length}`);
+  assert.ok(PLAYLIST_EXTENSIONS.length >= 7, `Очікувалось >= 7 розширень плейлистів/CUE, є ${PLAYLIST_EXTENSIONS.length}`);
+  assert.ok(TRANSCODE_RECOMMENDED_EXTS.includes('.avi'));
+  assert.ok(TRANSCODE_RECOMMENDED_EXTS.includes('.wmv'));
+  assert.ok(TRANSCODE_RECOMMENDED_EXTS.includes('.dts'));
+
+  const expectedBadges = [
+    ['clip.mp4', 'MP4'],
+    ['clip.webm', 'WebM'],
+    ['clip.mkv', 'MKV'],
+    ['clip.mov', 'MOV'],
+    ['live.m3u8', 'HLS'],
+    ['live.mpd', 'DASH'],
+    ['clip.flv', 'FLV'],
+    ['clip.f4v', 'FLV'],
+    ['clip.m2ts', 'TS'],
+    ['clip.mts', 'TS'],
+    ['movie.avi', 'AVI'],
+    ['movie.divx', 'AVI'],
+    ['movie.wmv', 'WMV'],
+    ['dvd.vob', 'VOB'],
+    ['old.mpeg', 'MPG'],
+    ['phone.3gp', '3GP'],
+    ['broadcast.mxf', 'MXF'],
+    ['real.rmvb', 'RMVB'],
+    ['track.mp3', 'MP3'],
+    ['lossless.flac', 'FLAC'],
+    ['studio.wav', 'WAV'],
+    ['music.aac', 'AAC'],
+    ['voice.opus', 'Opus'],
+    ['legacy.wma', 'WMA'],
+    ['mac.aiff', 'AIFF'],
+    ['cinema.ac3', 'AC3'],
+    ['surround.dts', 'DTS'],
+    ['monkey.ape', 'APE'],
+  ];
+  for (const [fileName, badge] of expectedBadges) {
+    assert.equal(detectMediaFormat({ fileName }), badge, `${fileName} → ${badge}`);
+  }
+  assert.equal(detectMediaFormat({ isAudio: true, src: 'blob:http://localhost/stream' }), 'Аудіо');
+
+  assert.equal(isAudioExtension('album/song.flac'), true);
+  assert.equal(isAudioExtension('album/song.dts'), true);
+  assert.equal(isMediaExtension('movie.rmvb'), true);
+  assert.equal(isSubtitleExtension('captions.smi'), true);
+  assert.equal(isSubtitleExtension('captions.scc'), true);
+  assert.equal(isPlaylistImportExtension('radio.pls'), true);
+  assert.equal(isPlaylistImportExtension('list.asx'), true);
+  assert.equal(isPlaylistImportExtension('list.wpl'), true);
+  assert.equal(isPlaylistImportExtension('live.m3u8'), false);
+  assert.equal(isCueExtension('album.cue'), true);
+  assert.equal(isTranscodeRecommended('film.avi'), true);
+  assert.equal(isTranscodeRecommended('film.mp4'), false);
+  assert.equal(stripMediaExtension('Карпати_4K.mxf'), 'Карпати_4K');
+});
+
+test('subtitles.js (v1.4.0): 7 нових форматів (SAMI, MPL2, SubViewer 2.0, Spruce STL, RealText, JACOsub, SCC) + ISO-8859-5 та IBM866', () => {
+  // 1. SAMI (.smi / .sami)
+  const samiRaw = `
+    <SAMI>
+      <HEAD><STYLE TYPE="text/css"><!-- P { color: white; } --></STYLE></HEAD>
+      <BODY>
+        <SYNC Start=1000><P Class=UKCC><b>Привіт, Карпати!</b><br/>Другий рядок &amp; сонце</P></SYNC>
+        <SYNC Start=4500><P Class=UKCC>&nbsp;</P></SYNC>
+        <SYNC Start=6000><P Class=UKCC><script>alert(1)</script>Фінальна репліка</P></SYNC>
+      </BODY>
+    </SAMI>`;
+  const samiParsed = parseSubtitleFileContent(samiRaw, 'movie.smi');
+  assert.equal(samiParsed.format, 'sami');
+  assert.ok(samiParsed.vttContent.startsWith('WEBVTT\n\n'));
+  assert.ok(samiParsed.vttContent.includes('00:00:01.000 --> 00:00:04.500\nПривіт, Карпати!\nДругий рядок & сонце'));
+  assert.ok(samiParsed.vttContent.includes('00:00:06.000 --> 00:00:10.000\nalert(1)Фінальна репліка'));
+  assert.ok(!samiParsed.vttContent.includes('<script'));
+  assert.throws(() => convertSamiToVtt('<SAMI><BODY></BODY></SAMI>'));
+
+  // 2. MPL2 (.txt) — десяті частки секунди + збереження автодетекту не-MPL2 .txt
+  const mpl2Raw = '[15][45]/Перший рядок MPL2|Другий рядок\n[50][85]Слава Україні!';
+  const mpl2Parsed = parseSubtitleFileContent(mpl2Raw, 'film.txt');
+  assert.equal(mpl2Parsed.format, 'mpl2');
+  assert.ok(mpl2Parsed.vttContent.includes('00:00:01.500 --> 00:00:04.500\nПерший рядок MPL2\nДругий рядок'));
+  assert.ok(mpl2Parsed.vttContent.includes('00:00:05.000 --> 00:00:08.500\nСлава Україні!'));
+  assert.throws(() => convertMpl2ToVtt('[50][20]Інвертований'));
+
+  // 3. SubViewer 2.0 (.sub) — авторозрізнення з MicroDVD (.sub)
+  const subViewerRaw = [
+    '[INFORMATION]',
+    '[TITLE]Тест Видиво',
+    '[SUBTITLE]',
+    '00:00:01.00,00:00:05.00',
+    'Перший рядок[br]Другий рядок',
+    '',
+    '00:00:06.50,00:00:09.25',
+    'SubViewer 2.0 працює!',
+  ].join('\n');
+  const svParsed = parseSubtitleFileContent(subViewerRaw, 'movie.sub');
+  assert.equal(svParsed.format, 'subviewer');
+  assert.ok(svParsed.vttContent.includes('00:00:01.000 --> 00:00:05.000\nПерший рядок\nДругий рядок'));
+  assert.ok(svParsed.vttContent.includes('00:00:06.500 --> 00:00:09.250\nSubViewer 2.0 працює!'));
+  assert.throws(() => convertSubViewer2ToVtt('[INFORMATION]\nБез таймкодів'));
+
+  // 4. Spruce STL (.stl)
+  const stlRaw = [
+    '// Коментар Spruce STL',
+    '$FontName = Arial',
+    '00:00:01:00 , 00:00:04:12 , ^IПерший рядок STL^I | Другий рядок',
+    '00:00:05:00 , 00:00:08:00 , Титри українською',
+  ].join('\n');
+  const stlParsed = parseSubtitleFileContent(stlRaw, 'broadcast.stl');
+  assert.equal(stlParsed.format, 'stl');
+  assert.ok(stlParsed.vttContent.includes('00:00:01.000 --> 00:00:04.480\nПерший рядок STL\nДругий рядок'));
+  assert.ok(stlParsed.vttContent.includes('00:00:05.000 --> 00:00:08.000\nТитри українською'));
+  assert.throws(() => convertSpruceStlToVtt('$FontName = Arial'));
+
+  // 5. RealText (.rt)
+  const rtRaw =
+    '<window><Time begin="0:00:01.0" end="0:00:04.5"/>Перша репліка<br/>RealText' +
+    '<Time begin="0:00:05.0"/>Друга репліка без end</window>';
+  const rtParsed = parseSubtitleFileContent(rtRaw, 'stream.rt');
+  assert.equal(rtParsed.format, 'rt');
+  assert.ok(rtParsed.vttContent.includes('00:00:01.000 --> 00:00:04.500\nПерша репліка\nRealText'));
+  assert.ok(rtParsed.vttContent.includes('00:00:05.000 --> 00:00:09.000\nДруга репліка без end'));
+  assert.throws(() => convertRealTextToVtt('<window></window>'));
+
+  // 6. JACOsub (.jss)
+  const jssRaw = [
+    '# JACOsub коментар',
+    '0:00:01.50 0:00:04.00 JLR Рядок один\\nРядок два',
+    '0:00:05.00 0:00:08.25 {коментар}Чистий текст~JACOsub',
+  ].join('\n');
+  const jssParsed = parseSubtitleFileContent(jssRaw, 'anime.jss');
+  assert.equal(jssParsed.format, 'jss');
+  assert.ok(jssParsed.vttContent.includes('00:00:01.500 --> 00:00:04.000\nРядок один\nРядок два'));
+  assert.ok(jssParsed.vttContent.includes('00:00:05.000 --> 00:00:08.250\nЧистий текст JACOsub'));
+  assert.throws(() => convertJacoSubToVtt('# Лише коментар'));
+
+  // 7. Scenarist SCC (.scc) — CEA-608 hex пари (0x4869='Hi', 0x2055=' U', 0x4121='A!')
+  const sccRaw = [
+    'Scenarist_SCC V1.0',
+    '',
+    '00:00:01;15\t9420 9420 4869 2055 4121 942f 942f',
+    '',
+    '00:00:05;00\t942c 942c',
+  ].join('\n');
+  const sccParsed = parseSubtitleFileContent(sccRaw, 'tv.scc');
+  assert.equal(sccParsed.format, 'scc');
+  assert.ok(sccParsed.vttContent.includes('00:00:01.500 --> 00:00:05.000\nHi UA!'));
+  assert.throws(() => convertSccToVtt('Scenarist_SCC V1.0\n'));
+
+  // 8. Автовизначення ISO-8859-5 («привіт український плеєр видиво»)
+  // ISO-8859-5: п=DF р=E0 и=D8 в=D2 і=F6 т=E2 у=E3 к=DA а=D0 ї=F7 н=DD с=E1 ь=EC й=D9 л=DB е=D5 є=F4 д=D4 о=DE
+  const iso88595Bytes = new Uint8Array([
+    0xdf, 0xe0, 0xd8, 0xd2, 0xf6, 0xe2, 0x20,
+    0xe3, 0xda, 0xe0, 0xd0, 0xf7, 0xdd, 0xe1, 0xec, 0xda, 0xd8, 0xd9, 0x20,
+    0xdf, 0xdb, 0xd5, 0xf4, 0xe0, 0x20,
+    0xd2, 0xd8, 0xd4, 0xd8, 0xd2, 0xde,
+  ]);
+  assert.equal(decodeSubtitleBytes(iso88595Bytes), 'привіт український плеєр видиво');
+
+  // 9. Автовизначення IBM866 («привет видео плеер» у байтах CP866)
+  // IBM866: п=AF р=E0 и=A8 в=A2 е=A5 т=E2 д=A4 о=AE л=AB
+  const ibm866Bytes = new Uint8Array([
+    0xaf, 0xe0, 0xa8, 0xa2, 0xa5, 0xe2, 0x20,
+    0xa2, 0xa8, 0xa4, 0xa5, 0xae, 0x20,
+    0xaf, 0xab, 0xa5, 0xa5, 0xe0,
+  ]);
+  assert.equal(decodeSubtitleBytes(ibm866Bytes), 'привет видео плеер');
+});
+
+test('playlists.js + store.js (v1.4.0): parsePlsPlaylist, parseAsxWplPlaylist, parseCueSheet та setVideoChapters', () => {
+  // 1. PLS (.pls)
+  const plsRaw = [
+    '[playlist]',
+    'File2=https://example.com/track2.mp3',
+    'Title2=Другий трек',
+    'Length2=215',
+    'File1=https://example.com/track1.flac',
+    'Title1=<b>Перший трек</b>',
+    'Length1=180',
+    'File3=javascript:alert(1)',
+    'Title3=Небезпечний',
+    'NumberOfEntries=3',
+  ].join('\n');
+  const plsItems = parsePlsPlaylist(plsRaw);
+  assert.equal(plsItems.length, 2);
+  assert.deepEqual(plsItems[0], {
+    title: 'Перший трек',
+    url: 'https://example.com/track1.flac',
+    duration: 180,
+  });
+  assert.deepEqual(plsItems[1], {
+    title: 'Другий трек',
+    url: 'https://example.com/track2.mp3',
+    duration: 215,
+  });
+
+  // 2. ASX (.asx)
+  const asxRaw = `
+    <asx version="3.0">
+      <entry>
+        <title>Карпати &amp; Гори</title>
+        <ref href="https://example.com/carpathians.mp4" />
+      </entry>
+      <entry>
+        <title>XSS</title>
+        <ref href="javascript:alert(1)" />
+      </entry>
+    </asx>`;
+  const asxItems = parseAsxWplPlaylist(asxRaw);
+  assert.equal(asxItems.length, 1);
+  assert.deepEqual(asxItems[0], {
+    title: 'Карпати & Гори',
+    url: 'https://example.com/carpathians.mp4',
+    duration: null,
+  });
+
+  // 3. WPL (.wpl)
+  const wplRaw = `<?wpl version="1.0"?>
+    <smil><body><seq>
+      <media src="media/kyiv-evening.mp4" trackTitle="Вечірній Київ" />
+      <media src="file:///etc/passwd" />
+    </seq></body></smil>`;
+  const wplItems = parseAsxWplPlaylist(wplRaw);
+  assert.equal(wplItems.length, 1);
+  assert.deepEqual(wplItems[0], {
+    title: 'Вечірній Київ',
+    url: 'media/kyiv-evening.mp4',
+    duration: null,
+  });
+
+  // 4. CUE Sheet (.cue) -> chapters + store.setVideoChapters()
+  const cueRaw = [
+    'PERFORMER "Видиво"',
+    'TITLE "Український альбом"',
+    'FILE "album.flac" WAVE',
+    '  TRACK 01 AUDIO',
+    '    TITLE "Світанок у Карпатах"',
+    '    PERFORMER "Видиво"',
+    '    INDEX 01 00:00:00',
+    '  TRACK 02 AUDIO',
+    '    TITLE "Вогні Дніпра"',
+    '    PERFORMER "Київський квартет"',
+    '    INDEX 01 02:30:37',
+    '  TRACK 03 AUDIO',
+    '    TITLE "Степові обрії"',
+    '    INDEX 01 05:00:00',
+  ].join('\n');
+  const cueChapters = parseCueSheet(cueRaw);
+  assert.equal(cueChapters.length, 3);
+  assert.deepEqual(cueChapters[0], { time: 0, title: 'Світанок у Карпатах' });
+  assert.equal(cueChapters[1].title, 'Київський квартет — Вогні Дніпра');
+  assert.ok(Math.abs(cueChapters[1].time - (150 + 37 / 75)) < 0.02);
+  assert.deepEqual(cueChapters[2], { time: 300, title: 'Степові обрії' });
+
+  const memMap = new Map();
+  const storage = createStorage({
+    getItem: (k) => (memMap.has(k) ? memMap.get(k) : null),
+    setItem: (k, v) => memMap.set(k, v),
+    removeItem: (k) => memMap.delete(k),
+  });
+  const store = createStore({ storage });
+  const curId = store.getCurrentVideo().id;
+  const applied = store.setVideoChapters(curId, cueChapters);
+  assert.equal(applied.length, 3);
+  assert.equal(store.getCurrentVideo().chapters.length, 3);
+  assert.equal(store.getCurrentVideo().chapters[2].title, 'Степові обрії');
 });

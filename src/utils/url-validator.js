@@ -3,6 +3,8 @@
  * Дозволяє виключно протоколи http: та https:, блокує javascript:, data:, file:, vbscript: тощо.
  */
 
+import { stripMediaExtension } from './formats.js';
+
 export const URL_ERROR_MESSAGES = {
   empty: 'Введіть посилання на відеофайл.',
   invalid: 'Введіть коректне посилання, що починається з http:// або https://.',
@@ -89,10 +91,7 @@ export function deriveTitleFromUrl(urlString) {
     const segments = parsed.pathname.split('/').filter(Boolean);
     const last = segments.length > 0 ? segments[segments.length - 1] : parsed.hostname;
     const decoded = decodeURIComponent(last);
-    const withoutExt = decoded.replace(
-      /\.(mp4|webm|ogg|ogv|mov|mkv|m4v|avi|ts|m2ts|m3u8|mpd|flv|wmv|vob|3gp|mp3|flac|wav|m4a|opus)$/i,
-      '',
-    );
+    const withoutExt = stripMediaExtension(decoded);
     const cleaned = withoutExt.replace(/[_-]+/g, ' ').trim();
     return cleaned || parsed.hostname || 'Відео за посиланням';
   } catch {

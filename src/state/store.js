@@ -7,6 +7,9 @@
 import { defaultStorage } from '../utils/storage.js';
 import { clamp } from '../utils/time.js';
 import { validateVideoUrl } from '../utils/url-validator.js';
+import { detectMediaFormat, isAudioExtension } from '../utils/formats.js';
+
+export { detectMediaFormat };
 
 export const STORAGE_KEYS = {
   THEME: 'vydyvo-theme',
@@ -128,37 +131,6 @@ export const DEFAULT_SETTINGS = {
   contrast: 100,
   theme: 'system',
 };
-
-const AUDIO_EXT_RE = /\.(mp3|wav|flac|m4a|opus)$/i;
-
-/**
- * Визначає читабельний бейдж формату медіафайлу/потоку (HLS, DASH, FLV, TS, MP4, WebM, MKV, Аудіо тощо).
- * @param {{ src?: string, fileName?: string, isAudio?: boolean, mimeType?: string } | null} media
- * @returns {string}
- */
-export function detectMediaFormat(media) {
-  if (!media) return '';
-  if (media.isAudio) return 'Аудіо';
-  const candidates = [media.fileName, media.src]
-    .filter(Boolean)
-    .map((v) => String(v).split(/[?#]/)[0].toLowerCase());
-  const has = (fn) => candidates.some(fn);
-  if (has((c) => c.endsWith('.m3u8'))) return 'HLS';
-  if (has((c) => c.endsWith('.mpd'))) return 'DASH';
-  if (has((c) => c.endsWith('.flv'))) return 'FLV';
-  if (has((c) => c.endsWith('.ts') || c.endsWith('.m2ts'))) return 'TS';
-  if (has((c) => AUDIO_EXT_RE.test(c)) || String(media.mimeType || '').startsWith('audio/')) return 'Аудіо';
-  if (has((c) => c.endsWith('.mp4') || c.endsWith('.m4v'))) return 'MP4';
-  if (has((c) => c.endsWith('.webm'))) return 'WebM';
-  if (has((c) => c.endsWith('.mkv'))) return 'MKV';
-  if (has((c) => c.endsWith('.mov'))) return 'MOV';
-  if (has((c) => c.endsWith('.ogv') || c.endsWith('.ogg'))) return 'OGG';
-  if (has((c) => c.endsWith('.avi'))) return 'AVI';
-  if (has((c) => c.endsWith('.wmv'))) return 'WMV';
-  if (has((c) => c.endsWith('.vob'))) return 'VOB';
-  if (has((c) => c.endsWith('.3gp'))) return '3GP';
-  return '';
-}
 
 function cloneBuiltinVideos() {
   return BUILTIN_VIDEOS.map((item) => ({
@@ -531,7 +503,7 @@ export function createStore(options = {}) {
 
         const isAudio =
           Boolean(entry.isAudio) ||
-          AUDIO_EXT_RE.test(fileName || String(entry.src || '').split(/[?#]/)[0]) ||
+          isAudioExtension(fileName || String(entry.src || '')) ||
           String(entry.mimeType || '').startsWith('audio/');
 
         return {
@@ -547,6 +519,7 @@ export function createStore(options = {}) {
             ? 'Локальний аудіофайл, відкритий із вашого пристрою.'
             : 'Локальний відеофайл, відкритий із вашого пристрою.',
           src: entry.src,
+          transcodeUrl: typeof entry.transcodeUrl === 'string' && entry.transcodeUrl ? entry.transcodeUrl : undefined,
           poster: '',
           duration: Number.isFinite(entry.duration) ? entry.duration : null,
           sourceType: 'local',
@@ -620,7 +593,7 @@ export function createStore(options = {}) {
           continue;
         }
 
-        const isAudio = AUDIO_EXT_RE.test(src.split(/[?#]/)[0]);
+        const isAudio = isAudioExtension(src);
         const id = generateId('pl');
         created.push({
           id,
@@ -727,6 +700,28 @@ export function createStore(options = {}) {
         video.duration = duration;
         notify('duration-updated');
       }
+    },
+
+    /**
+     * Застосовує масив розділів (напр. з CUE-файлу) до вказаного медіаелемента.
+     * @param {string} videoId
+     * @param {Array<{ time: number, title: string }>} chapters
+     * @returns {Array<{ time: number, title: string }>}
+     */
+    setVideoChapters(videoId, chapters) {
+      const video = state.playlist.find((item) => item.id === videoId);
+      if (!video || !Array.isArray(chapters)) return [];
+      const sanitized = chapters
+        .filter((ch) => ch && Number.isFinite(Number(ch.time)) && Number(ch.time) >= 0)
+        .map((ch, idx) => ({
+          time: Number(Number(ch.time).toFixed(2)),
+          title: String(ch.title || `Розділ ${idx + 1}`).trim().slice(0, 180) || `Розділ ${idx + 1}`,
+        }))
+        .sort((a, b) => a.time - b.time);
+
+      video.chapters = sanitized;
+      notify('chapters-updated');
+      return sanitized;
     },
 
     /**

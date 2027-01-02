@@ -11,8 +11,8 @@ android {
         applicationId = "ua.vydyvo.player"
         minSdk = 24
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 5
+        versionName = "1.4.0"
     }
 
     buildTypes {
@@ -33,10 +33,11 @@ android {
     // can serve HTTP 206 byte ranges with O(1) random access.
     androidResources {
         noCompress += listOf(
-            "mp4", "m4v", "ogg", "jpg", "jpeg", "png",
-            "vtt", "srt", "ass", "ssa", "sbv", "ttml", "dfxp", "lrc", "sub",
-            "ts", "m3u8", "mpd", "m4s", "flv", "m3u", "xspf",
-            "mp3", "m4a", "flac", "wav", "opus"
+            "mp4", "m4v", "ogg", "ogv", "ogm", "mkv", "mov", "avi", "wmv", "asf", "vob", "mpg", "mpeg", "3gp", "3g2", "rmvb", "mxf", "dv", "wtv",
+            "jpg", "jpeg", "png", "webp",
+            "vtt", "srt", "ass", "ssa", "sbv", "ttml", "dfxp", "lrc", "sub", "smi", "sami", "stl", "rt", "jss", "scc", "mpl",
+            "ts", "m2ts", "mts", "m3u8", "mpd", "m4s", "flv", "f4v", "m3u", "xspf", "pls", "asx", "wpl", "cue",
+            "mp3", "m4a", "m4b", "aac", "flac", "wav", "opus", "oga", "wma", "aiff", "aif", "alac", "ape", "wv", "ac3", "eac3", "dts", "amr", "caf", "mka", "dsf", "dff"
         )
     }
 

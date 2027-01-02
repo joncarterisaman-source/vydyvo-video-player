@@ -5,41 +5,153 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { spawn, execFileSync } = require('node:child_process');
 const { fileURLToPath } = require('node:url');
 
 const HOST = '127.0.0.1';
 const PREFERRED_PORT = 41732;
+
+const VIDEO_TRANSCODE_EXTS = new Set([
+  '.avi',
+  '.wmv',
+  '.asf',
+  '.vob',
+  '.rm',
+  '.rmvb',
+  '.mpg',
+  '.mpeg',
+  '.m2v',
+  '.mpe',
+  '.mpv',
+  '.divx',
+  '.xvid',
+  '.3gp',
+  '.3g2',
+  '.mxf',
+  '.dv',
+  '.wtv',
+  '.dvr-ms',
+  '.ogm',
+  '.f4v',
+  '.amv',
+]);
+
+const AUDIO_TRANSCODE_EXTS = new Set([
+  '.wma',
+  '.ape',
+  '.wv',
+  '.ac3',
+  '.eac3',
+  '.dts',
+  '.amr',
+  '.awb',
+  '.caf',
+  '.aiff',
+  '.aif',
+  '.dsf',
+  '.dff',
+  '.mpc',
+  '.tta',
+  '.tak',
+]);
+
 const SUPPORTED_EXTS = new Set([
+  // Відео та контейнери (40+)
   '.mp4',
+  '.m4v',
   '.webm',
   '.ogg',
   '.ogv',
+  '.ogm',
   '.mov',
+  '.qt',
   '.mkv',
-  '.m4v',
+  '.mk3d',
   '.m3u8',
   '.mpd',
   '.m4s',
   '.flv',
+  '.f4v',
   '.ts',
-  '.m3u',
-  '.xspf',
-  '.ass',
-  '.ssa',
-  '.sbv',
-  '.vtt',
-  '.srt',
-  '.ttml',
-  '.dfxp',
-  '.lrc',
-  '.sub',
+  '.m2ts',
+  '.mts',
+  '.avi',
+  '.divx',
+  '.xvid',
+  '.wmv',
+  '.asf',
+  '.vob',
+  '.mpg',
+  '.mpeg',
+  '.m2v',
+  '.mpe',
+  '.mpv',
+  '.3gp',
+  '.3g2',
+  '.rm',
+  '.rmvb',
+  '.mxf',
+  '.dv',
+  '.wtv',
+  '.dvr-ms',
+  '.amv',
+  // Аудіо (25+)
   '.mp3',
   '.flac',
   '.wav',
   '.m4a',
+  '.m4b',
+  '.m4r',
+  '.aac',
   '.opus',
+  '.oga',
+  '.spx',
+  '.wma',
+  '.aiff',
+  '.aif',
+  '.alac',
+  '.ape',
+  '.wv',
+  '.ac3',
+  '.eac3',
+  '.dts',
+  '.amr',
+  '.awb',
+  '.caf',
+  '.mka',
+  '.dsf',
+  '.dff',
+  '.mpc',
+  '.tta',
+  '.tak',
+  // Плейлисти (5+)
+  '.m3u',
+  '.xspf',
+  '.pls',
+  '.asx',
+  '.wpl',
+  '.cue',
+  // Субтитри та тексти (14+)
+  '.vtt',
+  '.srt',
+  '.ass',
+  '.ssa',
+  '.sbv',
+  '.ttml',
+  '.dfxp',
+  '.lrc',
+  '.sub',
+  '.smi',
+  '.sami',
+  '.stl',
+  '.rt',
+  '.jss',
+  '.scc',
+  '.mpl',
+  '.txt',
 ]);
-const MEDIA_EXT_RE = /\.(mp4|webm|ogg|ogv|mov|mkv|m4v|m3u8|mpd|m4s|flv|ts|m3u|xspf|mp3|flac|wav|m4a|opus)$/i;
+
+const MEDIA_EXT_RE = /\.(mp4|m4v|webm|ogg|ogv|ogm|mov|qt|mkv|mk3d|m3u8|mpd|m4s|flv|f4v|ts|m2ts|mts|avi|divx|xvid|wmv|asf|vob|mpg|mpeg|m2v|mpe|mpv|3gp|3g2|rm|rmvb|mxf|dv|wtv|dvr-ms|amv|m3u|xspf|pls|asx|wpl|cue|mp3|flac|wav|m4a|m4b|m4r|aac|opus|oga|spx|wma|aiff|aif|alac|ape|wv|ac3|eac3|dts|amr|awb|caf|mka|dsf|dff|mpc|tta|tak)$/i;
 
 // Нативний Wayland і коректне дробове масштабування на Linux
 if (process.platform === 'linux') {
@@ -56,20 +168,53 @@ const MIME_TYPES = {
   '.mjs': 'text/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.webmanifest': 'application/manifest+json; charset=utf-8',
+  // Відео та потоки
   '.mp4': 'video/mp4',
   '.m4v': 'video/mp4',
   '.mov': 'video/quicktime',
+  '.qt': 'video/quicktime',
   '.mkv': 'video/x-matroska',
+  '.mk3d': 'video/x-matroska',
   '.webm': 'video/webm',
   '.ogg': 'video/ogg',
   '.ogv': 'video/ogg',
+  '.ogm': 'video/ogg',
   '.m3u8': 'application/vnd.apple.mpegurl',
   '.mpd': 'application/dash+xml',
   '.m4s': 'video/iso.segment',
   '.flv': 'video/x-flv',
+  '.f4v': 'video/x-f4v',
   '.ts': 'video/mp2t',
+  '.m2ts': 'video/mp2t',
+  '.mts': 'video/mp2t',
+  '.avi': 'video/x-msvideo',
+  '.divx': 'video/x-msvideo',
+  '.xvid': 'video/x-msvideo',
+  '.wmv': 'video/x-ms-wmv',
+  '.asf': 'video/x-ms-asf',
+  '.vob': 'video/mpeg',
+  '.mpg': 'video/mpeg',
+  '.mpeg': 'video/mpeg',
+  '.m2v': 'video/mpeg',
+  '.mpe': 'video/mpeg',
+  '.mpv': 'video/mpeg',
+  '.3gp': 'video/3gpp',
+  '.3g2': 'video/3gpp2',
+  '.rm': 'application/vnd.rn-realmedia',
+  '.rmvb': 'application/vnd.rn-realmedia-vbr',
+  '.mxf': 'application/mxf',
+  '.dv': 'video/x-dv',
+  '.wtv': 'video/x-ms-wtv',
+  '.dvr-ms': 'video/x-ms-dvr',
+  '.amv': 'video/x-amv',
+  // Плейлисти
   '.m3u': 'audio/x-mpegurl',
   '.xspf': 'application/xspf+xml',
+  '.pls': 'audio/x-scpls',
+  '.asx': 'video/x-ms-asf',
+  '.wpl': 'application/vnd.ms-wpl',
+  '.cue': 'application/x-cue; charset=utf-8',
+  // Субтитри та тексти
   '.vtt': 'text/vtt; charset=utf-8',
   '.srt': 'text/plain; charset=utf-8',
   '.ass': 'text/plain; charset=utf-8',
@@ -79,16 +224,50 @@ const MIME_TYPES = {
   '.dfxp': 'application/ttml+xml; charset=utf-8',
   '.lrc': 'text/plain; charset=utf-8',
   '.sub': 'text/plain; charset=utf-8',
+  '.smi': 'application/smil+xml; charset=utf-8',
+  '.sami': 'application/smil+xml; charset=utf-8',
+  '.stl': 'text/plain; charset=utf-8',
+  '.rt': 'text/vnd.rn-realtext; charset=utf-8',
+  '.jss': 'text/plain; charset=utf-8',
+  '.scc': 'text/plain; charset=utf-8',
+  '.mpl': 'text/plain; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+  // Аудіо
   '.mp3': 'audio/mpeg',
   '.flac': 'audio/flac',
   '.wav': 'audio/wav',
   '.m4a': 'audio/mp4',
+  '.m4b': 'audio/mp4',
+  '.m4r': 'audio/mp4',
+  '.aac': 'audio/aac',
   '.opus': 'audio/opus',
+  '.oga': 'audio/ogg',
+  '.spx': 'audio/ogg',
+  '.wma': 'audio/x-ms-wma',
+  '.aiff': 'audio/aiff',
+  '.aif': 'audio/aiff',
+  '.alac': 'audio/mp4',
+  '.ape': 'audio/x-ape',
+  '.wv': 'audio/wavpack',
+  '.ac3': 'audio/ac3',
+  '.eac3': 'audio/eac3',
+  '.dts': 'audio/vnd.dts',
+  '.amr': 'audio/amr',
+  '.awb': 'audio/amr-wb',
+  '.caf': 'audio/x-caf',
+  '.mka': 'audio/x-matroska',
+  '.dsf': 'audio/x-dsf',
+  '.dff': 'audio/x-dff',
+  '.mpc': 'audio/x-musepack',
+  '.tta': 'audio/x-tta',
+  '.tak': 'audio/x-tak',
+  // Зображення
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
+  '.webp': 'image/webp',
 };
 
 /** @type {BrowserWindow | null} */
@@ -101,6 +280,165 @@ let isWindowLoaded = false;
 const externalFiles = new Map();
 /** @type {string[]} */
 const pendingFilePaths = [];
+/** @type {Set<import('node:child_process').ChildProcess>} */
+const activeTranscodes = new Set();
+/** @type {string | null | undefined} */
+let cachedFfmpegPath;
+
+function findFfmpeg() {
+  if (cachedFfmpegPath !== undefined) return cachedFfmpegPath;
+
+  const envPath = process.env.FFMPEG_PATH;
+  if (envPath && fs.existsSync(envPath)) {
+    cachedFfmpegPath = envPath;
+    return cachedFfmpegPath;
+  }
+
+  try {
+    const cmd = process.platform === 'win32' ? 'where' : 'which';
+    const out = execFileSync(cmd, ['ffmpeg'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 2000,
+    });
+    const first = out
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line && fs.existsSync(line));
+    if (first) {
+      cachedFfmpegPath = first;
+      return cachedFfmpegPath;
+    }
+  } catch {
+    /* ffmpeg не знайдено у PATH */
+  }
+
+  const fallbackCandidates =
+    process.platform === 'darwin'
+      ? ['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg']
+      : process.platform === 'win32'
+        ? [
+            'C:\\ffmpeg\\bin\\ffmpeg.exe',
+            path.join(process.env.ProgramFiles || '', 'ffmpeg', 'bin', 'ffmpeg.exe'),
+          ]
+        : ['/usr/bin/ffmpeg', '/usr/local/bin/ffmpeg'];
+
+  for (const candidate of fallbackCandidates) {
+    if (candidate && fs.existsSync(candidate)) {
+      cachedFfmpegPath = candidate;
+      return cachedFfmpegPath;
+    }
+  }
+
+  cachedFfmpegPath = null;
+  return null;
+}
+
+function isAudioTranscodeExt(ext) {
+  return AUDIO_TRANSCODE_EXTS.has(ext.toLowerCase());
+}
+
+function isTranscodeNeeded(filePath) {
+  const ext = path.extname(filePath).toLowerCase();
+  return VIDEO_TRANSCODE_EXTS.has(ext) || AUDIO_TRANSCODE_EXTS.has(ext);
+}
+
+function streamTranscodedFile(req, res, filePath) {
+  let stat;
+  try {
+    stat = fs.statSync(filePath);
+    if (!stat.isFile()) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
+      return;
+    }
+  } catch {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Not Found');
+    return;
+  }
+
+  const ffmpegPath = findFfmpeg();
+  if (!ffmpegPath) {
+    res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('ffmpeg not available');
+    return;
+  }
+
+  const ext = path.extname(filePath).toLowerCase();
+  const audioOnly = isAudioTranscodeExt(ext);
+  const headers = {
+    'Content-Type': audioOnly ? 'audio/mp4' : 'video/mp4',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+  };
+
+  if (req.method === 'HEAD') {
+    res.writeHead(200, headers);
+    res.end();
+    return;
+  }
+
+  const args = audioOnly
+    ? [
+        '-v', 'error',
+        '-i', filePath,
+        '-vn',
+        '-c:a', 'aac',
+        '-b:a', '160k',
+        '-movflags', 'frag_keyframe+empty_moov',
+        '-f', 'mp4',
+        'pipe:1',
+      ]
+    : [
+        '-v', 'error',
+        '-i', filePath,
+        '-c:v', 'libx264',
+        '-preset', 'ultrafast',
+        '-pix_fmt', 'yuv420p',
+        '-c:a', 'aac',
+        '-b:a', '160k',
+        '-movflags', 'frag_keyframe+empty_moov',
+        '-f', 'mp4',
+        'pipe:1',
+      ];
+
+  const child = spawn(ffmpegPath, args, {
+    stdio: ['ignore', 'pipe', 'ignore'],
+    windowsHide: true,
+  });
+  activeTranscodes.add(child);
+
+  let cleanedUp = false;
+  const killChild = () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    activeTranscodes.delete(child);
+    if (child.exitCode === null && !child.killed) {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        /* Процес уже завершився */
+      }
+    }
+  };
+
+  res.on('close', killChild);
+  req.on('aborted', killChild);
+  child.on('exit', () => {
+    activeTranscodes.delete(child);
+  });
+  child.on('error', () => {
+    killChild();
+    if (!res.headersSent) {
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+    }
+    res.end();
+  });
+
+  res.writeHead(200, headers);
+  child.stdout.pipe(res);
+}
 
 function resolveWebRoot() {
   const bundled = path.join(__dirname, 'web');
@@ -284,6 +622,20 @@ async function startLocalServer(webRoot) {
         return;
       }
 
+      // On-the-fly ffmpeg транскодування рідкісних відео/аудіо форматів або MKV з AC-3/DTS
+      if (pathname.startsWith('/__transcode/')) {
+        const parts = pathname.slice('/__transcode/'.length).split('/');
+        const token = parts[0];
+        const externalPath = externalFiles.get(token);
+        if (!externalPath) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Not Found');
+          return;
+        }
+        streamTranscodedFile(req, res, externalPath);
+        return;
+      }
+
       if (pathname === '/') {
         pathname = '/index.html';
       }
@@ -351,16 +703,17 @@ function extractVideoFilesFromArgv(argv, workingDirectory = process.cwd()) {
   return candidates;
 }
 
-function dispatchExternalVideoToRenderer(streamUrl, title) {
+function dispatchExternalVideoToRenderer(streamUrl, title, opts = {}) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   const script = `(() => {
     const url = ${JSON.stringify(streamUrl)};
     const title = ${JSON.stringify(title)};
+    const opts = ${JSON.stringify(opts)};
     if (typeof window.__vydyvoOpenExternal === 'function') {
-      window.__vydyvoOpenExternal(url, title);
+      window.__vydyvoOpenExternal(url, title, opts);
     } else {
       window.__vydyvoPendingExternal = window.__vydyvoPendingExternal || [];
-      window.__vydyvoPendingExternal.push({ url, title });
+      window.__vydyvoPendingExternal.push({ url, title, opts });
     }
   })();`;
   mainWindow.webContents.executeJavaScript(script).catch(() => {
@@ -379,33 +732,50 @@ function registerAndOpenLocalVideo(filePath) {
 
   const fileName = path.basename(filePath);
   const title = fileName.replace(MEDIA_EXT_RE, '').replace(/[_-]+/g, ' ').trim() || fileName;
-  const streamUrl = `${serverBaseUrl}/__external/${token}/${encodeURIComponent(fileName)}`;
+  const externalUrl = `${serverBaseUrl}/__external/${token}/${encodeURIComponent(fileName)}`;
+  const hasFfmpeg = Boolean(findFfmpeg());
+  const transcodeUrl = hasFfmpeg ? `${serverBaseUrl}/__transcode/${token}` : undefined;
+  const streamUrl = hasFfmpeg && isTranscodeNeeded(filePath) ? transcodeUrl : externalUrl;
+  const opts = transcodeUrl ? { transcodeUrl } : {};
 
-  dispatchExternalVideoToRenderer(streamUrl, title);
+  dispatchExternalVideoToRenderer(streamUrl, title, opts);
 }
 
 async function showOpenVideoDialog() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: 'Відкрити відео або аудіо у «Видиво»',
+    title: 'Відкрити відео, аудіо або плейлист у «Видиво»',
     buttonLabel: 'Відкрити',
     properties: ['openFile', 'multiSelections'],
     filters: [
       {
-        name: 'Відео, потоки, плейлисти та аудіо',
-        extensions: ['mp4', 'webm', 'ogg', 'ogv', 'mkv', 'mov', 'm4v', 'm3u8', 'mpd', 'm4s', 'flv', 'ts', 'm3u', 'xspf', 'mp3', 'flac', 'wav', 'm4a', 'opus'],
+        name: 'Усі підтримувані медіа та плейлисти (65+ форматів)',
+        extensions: [
+          'mp4', 'm4v', 'webm', 'ogg', 'ogv', 'ogm', 'mkv', 'mk3d', 'mov', 'qt',
+          'm3u8', 'mpd', 'm4s', 'flv', 'f4v', 'ts', 'm2ts', 'mts',
+          'avi', 'divx', 'xvid', 'wmv', 'asf', 'vob', 'mpg', 'mpeg', 'm2v', '3gp', '3g2', 'rm', 'rmvb', 'mxf', 'dv', 'wtv', 'dvr-ms', 'amv',
+          'm3u', 'xspf', 'pls', 'asx', 'wpl', 'cue',
+          'mp3', 'flac', 'wav', 'm4a', 'm4b', 'aac', 'opus', 'oga', 'wma', 'aiff', 'aif', 'alac', 'ape', 'wv', 'ac3', 'eac3', 'dts', 'amr', 'caf', 'mka', 'dsf', 'dff', 'mpc', 'tta', 'tak',
+        ],
       },
       {
-        name: 'Відеофайли та потоки (HLS / DASH / FLV)',
-        extensions: ['mp4', 'webm', 'ogg', 'ogv', 'mkv', 'mov', 'm4v', 'm3u8', 'mpd', 'm4s', 'flv', 'ts'],
+        name: 'Відеофайли та потоки (HLS / DASH / FLV / AVI / WMV / MKV)',
+        extensions: [
+          'mp4', 'm4v', 'webm', 'ogg', 'ogv', 'ogm', 'mkv', 'mk3d', 'mov', 'qt',
+          'm3u8', 'mpd', 'm4s', 'flv', 'f4v', 'ts', 'm2ts', 'mts',
+          'avi', 'divx', 'xvid', 'wmv', 'asf', 'vob', 'mpg', 'mpeg', 'm2v', '3gp', '3g2', 'rm', 'rmvb', 'mxf', 'dv', 'wtv', 'dvr-ms', 'amv',
+        ],
       },
       {
-        name: 'Плейлисти (M3U / XSPF)',
-        extensions: ['m3u', 'm3u8', 'xspf'],
+        name: 'Плейлисти (M3U / XSPF / PLS / ASX / WPL / CUE)',
+        extensions: ['m3u', 'm3u8', 'xspf', 'pls', 'asx', 'wpl', 'cue'],
       },
       {
-        name: 'Аудіофайли',
-        extensions: ['mp3', 'flac', 'wav', 'm4a', 'opus', 'ogg'],
+        name: 'Аудіофайли (MP3 / FLAC / Opus / AAC / WMA / APE / AC-3 / DTS)',
+        extensions: [
+          'mp3', 'flac', 'wav', 'm4a', 'm4b', 'aac', 'opus', 'oga', 'ogg',
+          'wma', 'aiff', 'aif', 'alac', 'ape', 'wv', 'ac3', 'eac3', 'dts', 'amr', 'caf', 'mka', 'dsf', 'dff', 'mpc', 'tta', 'tak',
+        ],
       },
       { name: 'Усі файли', extensions: ['*'] },
     ],
@@ -509,7 +879,7 @@ function buildAppMenu() {
               message: 'Видиво — Український відеоплеєр',
               detail:
                 `Версія: ${app.getVersion()}\n` +
-                'Десктопний відеоплеєр із підтримкою MP4/WebM/MKV, потоків HLS/DASH/FLV, плейлистів M3U/XSPF, 7 форматів субтитрів та текстів LRC.',
+                'Універсальний десктопний відеоплеєр: 40+ відеоформатів, 25+ аудіоформатів, потоки HLS/DASH/FLV/TS, 14 форматів субтитрів, 5 форматів плейлистів та локальний ffmpeg-транскодер.',
               buttons: ['Гаразд'],
             });
           },
@@ -641,6 +1011,14 @@ if (!hasSingleInstanceLock) {
   });
 
   app.on('before-quit', () => {
+    for (const child of activeTranscodes) {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        /* Ігноруємо помилки при завершенні ffmpeg */
+      }
+    }
+    activeTranscodes.clear();
     if (localServer) {
       localServer.close();
       localServer = null;

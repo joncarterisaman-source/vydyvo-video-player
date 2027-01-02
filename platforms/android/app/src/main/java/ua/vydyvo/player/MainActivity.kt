@@ -267,7 +267,7 @@ class MainActivity : AppCompatActivity() {
 
         if (tokens.isEmpty()) return "*/*"
 
-        val wantsSubtitles = tokens.any { token ->
+        val wantsSubtitlesOrPlaylists = tokens.any { token ->
             token.contains("vtt") ||
                 token.contains("srt") ||
                 token.contains("ass") ||
@@ -277,11 +277,26 @@ class MainActivity : AppCompatActivity() {
                 token.contains("dfxp") ||
                 token.contains("lrc") ||
                 token.contains("sub") ||
+                token.contains("smi") ||
+                token.contains("sami") ||
+                token.contains("stl") ||
+                token == ".rt" ||
+                token.contains("realtext") ||
+                token.contains("jss") ||
+                token.contains("scc") ||
+                token.contains("mpl") ||
+                token.contains("txt") ||
+                token.contains("pls") ||
+                token.contains("asx") ||
+                token.contains("wpl") ||
+                token.contains("cue") ||
+                token.contains("m3u") ||
+                token.contains("xspf") ||
                 token.contains("subrip") ||
                 token.startsWith("text/")
         }
-        if (wantsSubtitles) {
-            // Keep "*/*" for subtitle/lyrics selection so .srt / .vtt / .ttml / .dfxp / .lrc / .sub are never greyed out
+        if (wantsSubtitlesOrPlaylists) {
+            // Keep "*/*" so subtitles (.srt/.vtt/.smi/.stl/.rt/.jss/.scc/.txt) and playlists (.pls/.asx/.wpl/.cue) are never greyed out
             return "*/*"
         }
 
